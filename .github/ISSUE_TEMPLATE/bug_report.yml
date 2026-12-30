@@ -29,7 +29,6 @@ body:
         2. Открыть вкладку «...»
         3. Нажать «...»
         4. Увидеть ошибку
-      render: markdown
     validations:
       required: true
 
@@ -84,7 +83,6 @@ body:
     attributes:
       label: Скриншоты, текст ошибки, сохранение
       description: Приложите скриншоты, traceback из консоли или содержимое `saves/savegame.json`, если это помогает.
-      render: text
     validations:
       required: false
 
