@@ -1,0 +1,72 @@
+name: ⚖️ Баланс и сложность
+description: Рассказать о слишком лёгкой или сложной стране, механике или оценке
+title: "[Баланс]: "
+labels: ["баланс"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Игра — художественная модель, и баланс здесь важнее точности цифр.
+        Расскажите, где, по вашему мнению, игра слишком щедра или слишком жестока.
+
+  - type: dropdown
+    id: country
+    attributes:
+      label: Что оцениваем?
+      description: Выберите страну или общую механику.
+      options:
+        - Россия
+        - Соединённые Штаты
+        - Китай
+        - Германия
+        - Франция
+        - Великобритания
+        - Япония
+        - Индия
+        - Бразилия
+        - Турция
+        - Казахстан
+        - Польша
+        - Южная Корея
+        - Канада
+        - Австралия
+        - Аргентина
+        - Общая механика (экономика, указы, документы, оценка)
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: В чём дисбаланс?
+      description: Что именно кажется слишком сильным, слабым или неочевидным?
+      placeholder: Например, указ «...» за 16 ПК кажется обязательным выбором в каждой партии.
+    validations:
+      required: true
+
+  - type: textarea
+    id: details
+    attributes:
+      label: Подробности партии
+      description: Как вы играли, какие решения принимали, какой получили счёт и титул?
+      placeholder: "Страна, сложность, стратегия, итоговый счёт (0–100), исход партии."
+    validations:
+      required: false
+
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: Предложение
+      description: Как, по-вашему, стоит поправить баланс?
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Перед отправкой
+      options:
+        - label: Я понимаю, что стартовые показатели — приближённые данные ради игрового баланса.
+          required: true
+        - label: Я проверил(а), что похожая тема ещё не поднималась в issues.
+          required: true

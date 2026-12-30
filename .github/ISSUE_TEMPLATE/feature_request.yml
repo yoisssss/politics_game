@@ -1,0 +1,69 @@
+name: 💡 Идея или улучшение
+description: Предложить новую механику, документ, указ или улучшение интерфейса
+title: "[Идея]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Спасибо за идею! Расскажите, что можно добавить или улучшить в игре.
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Область
+      description: К какой части игры относится предложение?
+      options:
+        - Документы и решения
+        - Указы и политический капитал
+        - Экономика и бюджет
+        - Страны и стартовые показатели
+        - Марта и советы помощницы
+        - Интерфейс и удобство
+        - Отчёты, оценки и титулы
+        - Другое
+    validations:
+      required: true
+
+  - type: textarea
+    id: idea
+    attributes:
+      label: Идея
+      description: Что именно хочется добавить или изменить?
+      placeholder: Например, добавить новый тип документа «..." с эффектом...
+    validations:
+      required: true
+
+  - type: textarea
+    id: why
+    attributes:
+      label: Зачем это игре?
+      description: Какую проблему это решает или какой опыт добавляет игроку?
+    validations:
+      required: true
+
+  - type: textarea
+    id: how
+    attributes:
+      label: Как это может работать?
+      description: "Необязательно, но полезно — механика, формулы, примеры эффектов, поведение интерфейса."
+    validations:
+      required: false
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Альтернативы
+      description: Рассматривали ли вы другие варианты решения?
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: contribution
+    attributes:
+      label: Участие
+      options:
+        - label: Готов(а) помочь с реализацией (код, тексты, тестирование).
+          required: false
+        - label: Я проверил(а), что похожее предложение ещё не обсуждалось в issues.
+          required: true

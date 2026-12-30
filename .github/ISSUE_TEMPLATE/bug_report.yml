@@ -1,0 +1,99 @@
+name: 🐞 Ошибка
+description: Сообщить об ошибке, вылете или странном поведении игры
+title: "[Ошибка]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Спасибо, что помогаете сделать «Кабинет министров» лучше!
+        Опишите проблему как можно точнее — так её будет проще воспроизвести и исправить.
+        Пожалуйста, не прикладывайте личные данные и секреты.
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: Что произошло?
+      description: Опишите ошибку и что пошло не так.
+      placeholder: Например, после нажатия «Завершить месяц» игра закрылась без сообщения.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Как воспроизвести?
+      description: Пошаговая инструкция — по возможности с точными страной, месяцем и нажатыми кнопками.
+      placeholder: |
+        1. Запустить игру и выбрать страну «...»
+        2. Открыть вкладку «...»
+        3. Нажать «...»
+        4. Увидеть ошибку
+      render: markdown
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Что ожидалось?
+      description: Как игра должна была себя повести?
+    validations:
+      required: true
+
+  - type: input
+    id: game-version
+    attributes:
+      label: Версия игры
+      description: Указана в файле `app/__init__.py` (`__version__`).
+      placeholder: "1.0.0"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: Операционная система
+      options:
+        - Windows 11
+        - Windows 10
+        - Linux
+        - macOS
+        - Другое
+    validations:
+      required: true
+
+  - type: input
+    id: python-version
+    attributes:
+      label: Версия Python
+      description: Вывод команды `python --version`.
+      placeholder: "например, Python 3.12.4"
+    validations:
+      required: true
+
+  - type: input
+    id: game-state
+    attributes:
+      label: Страна, месяц и ход
+      description: Если ошибка связана с конкретной партией — укажите страну, месяц и номер хода.
+      placeholder: "например, Турция, март 2026, ход 15"
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: Скриншоты, текст ошибки, сохранение
+      description: Приложите скриншоты, traceback из консоли или содержимое `saves/savegame.json`, если это помогает.
+      render: text
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Перед отправкой
+      options:
+        - label: Я проверил(а), что похожая ошибка ещё не описана в существующих issues.
+          required: true
+        - label: Я запускаю игру из последней версии репозитория (`python main.py` или `run_game.bat`).
+          required: true
