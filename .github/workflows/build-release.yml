@@ -334,3 +334,26 @@ jobs:
               --notes-file release_notes.md \
               --latest
           fi
+
+      - name: Уведомление в Telegram о релизе APK
+        shell: bash
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: "1293254006"
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          if [ -z "${TELEGRAM_BOT_TOKEN}" ]; then
+            echo "Секрет TELEGRAM_BOT_TOKEN не задан"
+            exit 1
+          fi
+          APK_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/KabinMinistrov.apk"
+          PAGE_URL="https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG}"
+          APK_SHA=$(cut -d' ' -f1 "dist/KabinMinistrov.apk.sha256")
+          TEXT=$(printf '🎮 Вышел новый релиз «Кабинет министров» %s\n\nAPK (Android arm64): %s\nРелиз: %s\nSHA-256 APK: %s' \
+            "${VERSION}" "${APK_URL}" "${PAGE_URL}" "${APK_SHA}")
+          curl -sS --fail-with-body -X POST \
+            "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+            --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" \
+            --data-urlencode "text=${TEXT}"
