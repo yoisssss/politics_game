@@ -14,3 +14,10 @@ saves/
 build/
 dist/
 *.spec
+!android/buildozer.spec
+
+# Android (Kivy + Buildozer)
+android/src/app/
+android/bin/
+android/.buildozer/
+android/build/

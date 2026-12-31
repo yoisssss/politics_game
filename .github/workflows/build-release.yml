@@ -1,4 +1,4 @@
-name: Сборка EXE и релиз
+name: Сборка EXE и APK, релиз
 
 on:
   push:
@@ -18,6 +18,7 @@ env:
   PYTHON_VERSION: "3.12"
   PYTHONUTF8: "1"
   EXE_NAME: KabinMinistrov
+  APK_NAME: KabinMinistrov.apk
 
 jobs:
   test:
@@ -129,6 +130,133 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  build-apk:
+    name: Сборка APK (Android arm64)
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - name: Клонирование репозитория
+        uses: actions/checkout@v7
+
+      - name: Python ${{ env.PYTHON_VERSION }}
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Java 17 для Android SDK/Gradle
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Системные зависимости Buildozer
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            git zip unzip autoconf automake libtool libtool-bin pkg-config \
+            zlib1g-dev libncurses-dev libncursesw5-dev libffi-dev libssl-dev \
+            libsqlite3-dev libbz2-dev libreadline-dev liblzma-dev \
+            libltdl-dev build-essential ccache gettext autopoint patch bzip2 xz-utils
+          # Освобождаем место на раннере: Buildozer ставит собственные SDK/NDK.
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h
+
+      - name: Установка Buildozer
+        run: |
+          python -m pip install --upgrade pip wheel setuptools
+          python -m pip install --disable-pip-version-check buildozer "cython<3"
+          buildozer --version || true
+
+      - name: Подготовка исходников Android и версии
+        run: python packaging/prepare_android.py
+
+      - name: Проверка компиляции Python для Android
+        run: python -m compileall -q android/src
+
+      - name: Кэш Buildozer (SDK, NDK, dists)
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.buildozer
+            android/.buildozer
+          key: buildozer-${{ runner.os }}-${{ hashFiles('android/buildozer.spec') }}
+          restore-keys: |
+            buildozer-${{ runner.os }}-
+
+      - name: Сборка APK
+        working-directory: android
+        env:
+          BUILDOZER_WARN_ON_ROOT: "0"
+        run: |
+          set -euo pipefail
+          unset ANDROID_HOME ANDROID_SDK_ROOT ANDROID_NDK_HOME ANDROID_NDK_ROOT || true
+          buildozer -v android debug
+
+      - name: Подготовка APK и SHA-256
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK=$(find android/bin -maxdepth 1 -name '*.apk' | head -n 1)
+          if [ -z "${APK}" ]; then
+            echo "APK не найден в android/bin"
+            ls -la android/bin || true
+            exit 1
+          fi
+          mkdir -p dist
+          cp "${APK}" "dist/${APK_NAME}"
+          cd dist
+          sha256sum "${APK_NAME}" > "${APK_NAME}.sha256"
+          ls -lh "${APK_NAME}" "${APK_NAME}.sha256"
+          cat "${APK_NAME}.sha256"
+
+      - name: Артефакт APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: KabinMinistrov-android-arm64
+          path: |
+            dist/${{ env.APK_NAME }}
+            dist/${{ env.APK_NAME }}.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+  release:
+    name: Публикация релиза
+    needs: [build, build-apk]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Клонирование репозитория
+        uses: actions/checkout@v7
+
+      - name: Скачать EXE
+        uses: actions/download-artifact@v7
+        with:
+          name: KabinMinistrov-windows-x64
+          path: dist
+
+      - name: Скачать APK
+        uses: actions/download-artifact@v7
+        with:
+          name: KabinMinistrov-android-arm64
+          path: dist
+
+      - name: Версия и тег релиза
+        id: meta
+        shell: bash
+        run: |
+          VERSION=$(python3 -c "import app; print(app.__version__)" | tr -d '\r\n')
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            TAG="${GITHUB_REF_NAME}"
+            VERSION="${TAG#v}"
+          else
+            TAG="v${VERSION}"
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "exe=${EXE_NAME}.exe" >> "$GITHUB_OUTPUT"
+          echo "apk=${APK_NAME}" >> "$GITHUB_OUTPUT"
+          echo "Версия: ${VERSION} | тег: ${TAG}"
+
       - name: Публикация в GitHub Releases
         shell: bash
         env:
@@ -136,37 +264,56 @@ jobs:
           TAG: ${{ steps.meta.outputs.tag }}
           VERSION: ${{ steps.meta.outputs.version }}
           EXE: ${{ steps.meta.outputs.exe }}
+          APK: ${{ steps.meta.outputs.apk }}
         run: |
           set -euo pipefail
-          SHA=$(cut -d' ' -f1 "dist/${EXE}.sha256")
+          ls -lh dist
+          EXE_SHA=$(cut -d' ' -f1 "dist/${EXE}.sha256")
+          APK_SHA=$(cut -d' ' -f1 "dist/${APK}.sha256")
           cat > release_notes.md <<EOF
-          ## Кабинет министров ${VERSION} — Windows x64
+          ## Кабинет министров ${VERSION} — Windows x64 и Android
 
+          ### Windows x64
           Один исполняемый файл: **${EXE}** — Python и что-либо ещё устанавливать не нужно.
 
-          ### Как запустить
           1. Скачайте \`${EXE}\` из раздела **Assets** ниже.
           2. Запустите файл двойным кликом.
           3. Windows SmartScreen может предупредить, что издатель неизвестен (файл не подписан сертификатом): нажмите «Подробнее» → «Выполнить в любом случае».
           4. Автосохранение хранится рядом с EXE в папке \`saves/savegame.json\`.
 
-          ### Контрольная сумма (SHA-256)
+          Контрольная сумма (SHA-256):
           \`\`\`
-          ${SHA}  ${EXE}
+          ${EXE_SHA}  ${EXE}
           \`\`\`
-          Сверьте её с файлом \`${EXE}.sha256\` из релиза.
+
+          ### Android (APK, arm64)
+          Установочный пакет: **${APK}** — та же игра с адаптивным интерфейсом под портрет и ландшафт.
+
+          1. Скачайте \`${APK}\` из раздела **Assets** ниже и откройте на телефоне или планшете.
+          2. Разрешите установку из этого источника, если Android попросит (APK не подписан магазином).
+          3. Требования: Android 7.0+ (API 24) и 64-битный процессор ARM (arm64-v8a).
+          4. Прогресс сохраняется автоматически во внутреннем хранилище приложения; кнопка «Назад» открывает меню, сохранение также происходит при сворачивании игры.
+
+          Контрольная сумма (SHA-256):
+          \`\`\`
+          ${APK_SHA}  ${APK}
+          \`\`\`
 
           ### Что нового
+          - Мобильная версия для Android (Kivy) с картой мира, войнами, указами и графиками.
+          - Адаптивная раскладка: портретная и широкая (ландшафт) с отдельными колонками.
           - Автоматическая сборка из ветки \`main\` / тега \`${TAG}\`.
-          - Исходный код и описание игры — в [README](https://github.com/${GITHUB_REPOSITORY}#readme).
 
-          > Версия в файле — \`${VERSION}\`, коммит — \`${GITHUB_SHA}\`.
+          Исходный код и описание игры — в [README](https://github.com/${GITHUB_REPOSITORY}#readme).
+
+          > Версия в файлах — \`${VERSION}\`, коммит — \`${GITHUB_SHA}\`.
           EOF
+          FILES=("dist/${EXE}" "dist/${EXE}.sha256" "dist/${APK}" "dist/${APK}.sha256")
           if gh release view "${TAG}" >/dev/null 2>&1; then
-            gh release upload "${TAG}" "dist/${EXE}" "dist/${EXE}.sha256" --clobber
+            gh release upload "${TAG}" "${FILES[@]}" --clobber
             gh release edit "${TAG}" --title "Кабинет министров ${VERSION}" --notes-file release_notes.md --latest
           else
-            gh release create "${TAG}" "dist/${EXE}" "dist/${EXE}.sha256" \
+            gh release create "${TAG}" "${FILES[@]}" \
               --title "Кабинет министров ${VERSION}" \
               --notes-file release_notes.md \
               --latest

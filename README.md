@@ -6,9 +6,14 @@
 личная помощница **Марта**: она анализирует ситуацию, советует решения по документам, предлагает указы
 и объясняет последствия.
 
-![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue) ![tkinter](https://img.shields.io/badge/GUI-tkinter-informational)
+![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue) ![tkinter](https://img.shields.io/badge/GUI-tkinter-informational) ![Android](https://img.shields.io/badge/Android-APK%20(arm64)-3ddc84)
+
+Есть две версии игры с общим движком: **настольная** (Python + tkinter, Windows/Linux/macOS) и
+**мобильная для Android** (Kivy + Buildozer, адаптивный интерфейс под портрет и ландшафт).
 
 ## Запуск
+
+### Windows / настольная версия
 
 Из папки `game`:
 
@@ -25,6 +30,17 @@ python main.py
 Требования: Python 3.10+ со стандартной библиотекой tkinter (входит в установщик с python.org для Windows).
 Сторонние библиотеки для игры не нужны. `Pillow` и `pytest` из `requirements.txt` нужны только для
 разработки (скриншоты) и запуска тестов.
+
+Готовый `KabinMinistrov.exe` (Windows x64) и `KabinMinistrov.apk` (Android arm64) публикуются в
+[GitHub Releases](https://github.com/yoisssss/politics_game/releases/latest).
+
+### Android
+
+Скачайте `KabinMinistrov.apk` из последнего релиза и откройте на устройстве (Android 7.0+, arm64-v8a).
+Разрешите установку из неизвестного источника, если система попросит. Интерфейс сам перестраивается при
+повороте экрана: в портрете — вкладки и выдвижные панели Марты и «Положение в стране», в ландшафте —
+три колонки. Прогресс хранится во внутреннем хранилище приложения (`savegame.json`), сохранение также
+происходит при сворачивании игры; кнопка «Назад» закрывает окно или открывает меню.
 
 ## Как играть
 
@@ -90,11 +106,14 @@ python main.py
   `Enter` — согласие, `Escape` — отказ).
 - Верхнее меню «Меню ☰»: «Сохранить игру», «Загрузить сохранение», «Правила игры», «В главное меню»,
   «Выход».
+- На Android: касания и перетаскивание для прокрутки, ползунки бюджета водятся пальцем, `Назад`/`Esc`
+  закрывает верхнее окно или открывает меню в игре, поворот экрана перестраивает раскладку.
 
 ## Сохранение
 
-- Автосохранение: `saves/savegame.json` (JSON с версией формата; хранит состояние партии и генератор
-  случайных чисел, поэтому события воспроизводимы).
+- Автосохранение на десктопе: `saves/savegame.json` (JSON с версией формата; хранит состояние партии и
+  генератор случайных чисел, поэтому события воспроизводимы).
+- На Android сохранение лежит во внутреннем хранилище приложения (рядом с данными Kivy), формат тот же.
 - «Продолжить партию» на стартовом экране загружает последнее сохранение.
 - После завершения партии (победа или поражение) сохранение очищается.
 
@@ -122,10 +141,12 @@ game/
 ├── .github/
 │   ├── ISSUE_TEMPLATE/  шаблоны issues: ошибка, идея, баланс
 │   └── workflows/
-│       └── build-release.yml  тесты, сборка EXE и публикация релиза
+│       └── build-release.yml  тесты, сборка EXE и APK, публикация релиза
 ├── packaging/
 │   ├── make_version_info.py   ресурс версии Windows для EXE
-│   └── make_world_data.py     генератор контуров стран из Natural Earth GeoJSON
+│   ├── make_world_data.py     генератор контуров стран из Natural Earth GeoJSON
+│   ├── make_android_world.py  генератор триангулированной карты для Kivy
+│   └── prepare_android.py     копирует чистые модули app/ в android/src и синхронизирует версию
 ├── app/
 │   ├── countries.py     16 стран, стартовые показатели, константы баланса
 │   ├── decrees.py       36 общих + 4 национальных указа для каждой из 16 стран
@@ -142,32 +163,46 @@ game/
 │   ├── screens.py       главное окно и экран выбора страны
 │   ├── game_ui.py       игровой экран: шапка, боковая панель, Марта, вкладки
 │   └── tabs.py          вкладки «Документы», «Указы», «Экономика»
+├── android/             исходники Android-версии (Kivy)
+│   ├── buildozer.spec   конфигурация Buildozer (arm64-v8a, API 33, min API 24)
+│   └── src/
+│       ├── main.py      точка входа APK
+│       ├── data/fonts/  DejaVuSans и DejaVuSans-Bold с кириллицей
+│       ├── app/         копия чистых модулей движка (создаётся prepare_android.py)
+│       └── mobui/       мобильный интерфейс: экраны, вкладки, карта, графики, окна
 ├── saves/               автосохранение (создаётся/очищается при необходимости)
 └── tests/
     └── test_engine.py   тесты движка
 ```
 
-## Сборка EXE и релизы
+## Сборка EXE, APK и релизы
 
-Готовый `KabinMinistrov.exe` (Windows x64, один файл, Python устанавливать не нужно) публикуется
-автоматически через GitHub Actions:
+Готовые `KabinMinistrov.exe` (Windows x64, один файл, Python устанавливать не нужно) и
+`KabinMinistrov.apk` (Android, arm64-v8a) публикуются автоматически через GitHub Actions:
 
 - **Скачать:** https://github.com/yoisssss/politics_game/releases/latest (раздел **Assets**:
-  `KabinMinistrov.exe` и контрольная сумма `KabinMinistrov.exe.sha256`).
+  `KabinMinistrov.exe`, `KabinMinistrov.exe.sha256`, `KabinMinistrov.apk`, `KabinMinistrov.apk.sha256`).
 - **Когда запускается сборка** (`.github/workflows/build-release.yml`): при каждом пуше в `main`,
   при пуше тега вида `v*` и вручную через кнопку **Run workflow** на вкладке Actions.
-- **Что делает workflow:** прогоняет 41 тест, собирает EXE через PyInstaller, проверяет, что EXE
-  запускается и открывает окно игры, сохраняет артефакт сборки и создаёт/обновляет GitHub Release
-  с тегом `v<версия>`. Версия берётся из `app/__init__.py` (`__version__`); при пуше тега `v1.2.3`
-  версией релиза считается версия из тега.
-- **Где сохраняется прогресс:** рядом с EXE в папке `saves/savegame.json` (если запускать из исходников —
-  в папке проекта).
+- **Что делает workflow:**
+  1. `Тесты движка` — прогоняет `pytest` и проверяет компиляцию Python-модулей.
+  2. `Сборка EXE` — собирает EXE через PyInstaller, проверяет, что он запускается и открывает окно игры.
+  3. `Сборка APK` — на `ubuntu-latest` готовит исходники через `packaging/prepare_android.py` и собирает
+     debug-APK через Buildozer (Kivy 2.3.2, Java 17, Android SDK/NDK). Кэшируются `~/.buildozer` и
+     `android/.buildozer`, поэтому первая сборка занимает 20–40 минут, последующие — заметно меньше.
+  4. `Публикация релиза` — скачивает оба артефакта и создаёт/обновляет GitHub Release с тегом `v<версия>`
+     и всеми четырьмя файлами. Версия берётся из `app/__init__.py` (`__version__`, сейчас `1.2.0`);
+     `prepare_android.py` синхронизирует её в `android/buildozer.spec`. При пуше тега `v1.2.3`
+     версией релиза считается версия из тега.
+- **Где сохраняется прогресс:** Windows EXE — рядом с EXE в папке `saves/savegame.json` (если запускать из
+  исходников — в папке проекта); Android — во внутреннем хранилище приложения.
 - EXE не подписан сертификатом, поэтому Windows SmartScreen может показать предупреждение:
-  «Подробнее» → «Выполнить в любом случае».
+  «Подробнее» → «Выполнить в любом случае». APK подписан отладочным ключом Buildozer — для установки
+  достаточно разрешить установку из неизвестного источника.
 - Если релиз для текущей версии уже существует, следующий пуш в `main` обновляет его файлы
   (ассеты заменяются) — версию стоит поднимать в `app/__init__.py` перед публикацией нового релиза.
 
-Локальная сборка (Windows, Python 3.10+):
+Локальная сборка EXE (Windows, Python 3.10+):
 
 ```text
 pip install pyinstaller
@@ -176,6 +211,20 @@ python -m PyInstaller --noconfirm --clean --onefile --windowed --name KabinMinis
 ```
 
 Готовый файл появится в `dist/KabinMinistrov.exe` (папки `build/`, `dist/` и `*.spec` в `.gitignore`).
+
+Локальная сборка APK (Linux или Windows через WSL/Docker с Buildozer и Android SDK/NDK; на чистой Windows
+Buildozer не запускается):
+
+```text
+python packaging/prepare_android.py
+cd android
+pip install buildozer "cython<3"
+buildozer android debug
+```
+
+APK появится в `android/bin/` (папки `android/bin`, `android/.buildozer` и `android/src/app` в `.gitignore`;
+исходники `android/src/app` создаются заново из `app/`). Для тестирования Kivy-версии без сборки APK можно
+запустить `python android/src/main.py` после `prepare_android.py` (нужен установленный `kivy==2.3.2`).
 
 ## Обратная связь
 
