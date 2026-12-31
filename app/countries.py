@@ -9,7 +9,6 @@ from __future__ import annotations
 TOTAL_MONTHS = 48
 START_YEAR = 2025
 START_PC = 30
-MAX_PC = 100
 PC_BASE_INCOME = 8.0
 FISCAL_PC_COST = 3
 FISCAL_COOLDOWN = 2

@@ -4,19 +4,23 @@ from __future__ import annotations
 
 import tkinter as tk
 
-from .countries import MAX_PC, TOTAL_MONTHS
+from .countries import TOTAL_MONTHS, get_country
 from .dialogs import FinalDialog, MonthReportDialog, ask_confirm
 from .engine import GameError
+from .map_ui import render_map
 from .theme import COLORS, f, mood_color
 from .utils import (
-    describe_modifier, fmt_money, fmt_pct, month_label, ru_number,
+    describe_modifier, fmt_money, fmt_pct, month_label, ru_number, ru_plural,
 )
+from .warfare import PEACE_PC, RESULT_LABELS, WAR_DECLARE_PC
 from .widgets import Bar, Btn, ScrollFrame, autowrap, draw_avatar
 
 
-TAB_DEFS = (("docs", "Документы"), ("decrees", "Указы"), ("economy", "Экономика"))
-TAB_TOPIC = {"docs": "docs", "decrees": "decrees", "economy": "economy"}
-QUICK_TOPICS = (("docs", "Документы"), ("economy", "Экономика"), ("decrees", "Указы"), ("mood", "Настроение"))
+TAB_DEFS = (("docs", "Документы"), ("decrees", "Указы"), ("economy", "Экономика"),
+            ("map", "Карта мира"))
+TAB_TOPIC = {"docs": "docs", "decrees": "decrees", "economy": "economy", "map": "war"}
+QUICK_TOPICS = (("docs", "Документы"), ("economy", "Экономика"), ("decrees", "Указы"),
+                ("mood", "Настроение"), ("war", "Война"))
 ACTIVE_Q = {"bg": COLORS["accent"], "hover": COLORS["accent_hover"], "fg": COLORS["accent_text"]}
 INACTIVE_Q = {"bg": COLORS["card"], "hover": COLORS["card_hover"], "fg": COLORS["text_soft"]}
 
@@ -50,6 +54,10 @@ class GameScreen(tk.Frame):
         self.advisor_topic = "docs"
         self.decree_filter = "Все"
         self.chart_metric = "gdp"
+        self.selected_war_id = None
+        self.map_selected_country = None
+        self.selected_sector = 1
+        self.map_canvas = None
         self._build_topbar()
         self._build_content()
         self.refresh_all(preserve_scroll=False)
@@ -187,10 +195,11 @@ class GameScreen(tk.Frame):
         self.docs_scroll = ScrollFrame(wrap, bg=COLORS["bg"])
         self.decrees_scroll = ScrollFrame(wrap, bg=COLORS["bg"])
         self.economy_scroll = ScrollFrame(wrap, bg=COLORS["bg"])
+        self.map_scroll = ScrollFrame(wrap, bg=COLORS["bg"])
         self.tab_scrolls = {"docs": self.docs_scroll, "decrees": self.decrees_scroll,
-                            "economy": self.economy_scroll}
+                            "economy": self.economy_scroll, "map": self.map_scroll}
         self.tab_frames = {"docs": self.docs_scroll, "decrees": self.decrees_scroll,
-                           "economy": self.economy_scroll}
+                           "economy": self.economy_scroll, "map": self.map_scroll}
         for fr in self.tab_frames.values():
             fr.grid(row=0, column=0, sticky="nsew")
             fr.grid_remove()
@@ -248,7 +257,10 @@ class GameScreen(tk.Frame):
             r, c = divmod(i, 2)
             btn = Btn(quick, label, lambda k=key: self.set_advisor_topic(k), kind="secondary",
                       size=9, bold=True, padx=8, pady=8)
-            btn.grid(row=r, column=c, sticky="ew", padx=3, pady=3)
+            if i == len(QUICK_TOPICS) - 1 and len(QUICK_TOPICS) % 2 == 1:
+                btn.grid(row=r, column=0, columnspan=2, sticky="ew", padx=3, pady=3)
+            else:
+                btn.grid(row=r, column=c, sticky="ew", padx=3, pady=3)
             self.quick_btns[key] = btn
 
         tip = tk.Frame(body, bg=COLORS["panel2"], highlightbackground=COLORS["border"], highlightthickness=1)
@@ -289,7 +301,7 @@ class GameScreen(tk.Frame):
         self.lbl_month_sub.configure(
             text=f"Месяц {st.turn} из {TOTAL_MONTHS}  ·  осталось {st.months_left}")
         self.turn_bar.set(st.turn / TOTAL_MONTHS * 100.0)
-        self.pc_pill_value.configure(text=f"ПК  {int(round(st.pc))} / {MAX_PC}")
+        self.pc_pill_value.configure(text=f"ПК  {int(round(st.pc))}")
         self.pc_pill_sub.configure(text=f"+{ru_number(st.pc_income(), 1)} ПК в месяц")
         self.end_btn.reset_text("Завершить срок  →" if last else "Завершить месяц  →")
         if st.game_over:
@@ -303,13 +315,19 @@ class GameScreen(tk.Frame):
                 text = f"Документы  ·  {len(st.inbox)}"
             elif key == "decrees":
                 text = "Указы"
+            elif key == "map":
+                n = len(st.wars)
+                text = (f"Карта  ·  {n} {ru_plural(n, 'война', 'войны', 'войн')}"
+                        if n else "Карта мира")
             self.tab_btns[key].configure(text=text)
         if self.active_tab == "docs":
             self.tab_hint.configure(text="решения вступают в силу сразу")
         elif self.active_tab == "decrees":
-            self.tab_hint.configure(text="указы действуют до конца партии")
-        else:
+            self.tab_hint.configure(text="общие и национальные указы")
+        elif self.active_tab == "economy":
             self.tab_hint.configure(text="налоги, расходы и графики")
+        else:
+            self.tab_hint.configure(text="фронты, войска и дипломатия")
 
     def _update_tab_styles(self):
         for key, btn in self.tab_btns.items():
@@ -332,7 +350,7 @@ class GameScreen(tk.Frame):
     def _render_active_tab(self):
         from . import tabs
         renderers = {"docs": tabs.render_documents, "decrees": tabs.render_decrees,
-                     "economy": tabs.render_economy}
+                     "economy": tabs.render_economy, "map": render_map}
         renderers[self.active_tab](self)
 
     def rerender_current(self, preserve_scroll: bool = True):
@@ -374,7 +392,7 @@ class GameScreen(tk.Frame):
 
     def update_assistant(self):
         st = self.state
-        if self.advisor_topic in ("docs", "economy", "decrees", "mood") and not (
+        if self.advisor_topic in ("docs", "economy", "decrees", "mood", "war") and not (
                 self.advisor_topic == "decrees" and False):
             text = st.advisor_brief(self.advisor_topic)
         else:
@@ -402,8 +420,9 @@ class GameScreen(tk.Frame):
              _approval_word(st.approval), st.approval, "порог отставки — 8% три месяца подряд"),
             ("Стабильность", fmt_pct(st.stability, 0), mood_color(st.stability),
              _stability_word(st.stability), st.stability, "при 0% правительство падает"),
-            ("Полит. капитал", f"{int(round(st.pc))} / {MAX_PC}", COLORS["accent"],
-             f"+{ru_number(st.pc_income(), 1)} в месяц", st.pc, "валюта для издания указов"),
+            ("Полит. капитал", f"{int(round(st.pc))}", COLORS["accent"],
+             f"+{ru_number(st.pc_income(), 1)} в месяц", st.pc,
+             "копится без ограничений · валюта указов"),
         ):
             card = tk.Frame(body, bg=COLORS["panel2"], highlightbackground=COLORS["border"],
                             highlightthickness=1)
@@ -519,6 +538,117 @@ class GameScreen(tk.Frame):
         self.app.save_game()
         self.refresh_all(preserve_scroll=True)
         self.app.toast(f"{entry['choice']} Манёвр оплачен: 3 ПК.", "success", 5200)
+
+    # ------------------------------------------------------------------ карта и войны
+    def select_map_country(self, country_id: str | None):
+        self.map_selected_country = country_id
+        if country_id is not None:
+            war = self.state.war_with(country_id)
+            if war is not None:
+                self.selected_war_id = war["id"]
+                self.selected_sector = 1
+            else:
+                self.selected_war_id = None
+        else:
+            self.selected_war_id = None
+        self.rerender_current(preserve_scroll=True)
+
+    def select_war(self, war_id):
+        war = self.state.war_by_id(war_id) if war_id is not None else None
+        if war is None:
+            self.selected_war_id = None
+        else:
+            self.selected_war_id = war["id"]
+            self.map_selected_country = war["enemy_id"]
+            self.selected_sector = 1
+        self.rerender_current(preserve_scroll=True)
+
+    def select_sector(self, idx: int):
+        if idx in (0, 1, 2):
+            self.selected_sector = idx
+            self.rerender_current(preserve_scroll=True)
+
+    def on_declare_war(self, country_id: str):
+        enemy = get_country(country_id)
+        if not ask_confirm(
+            self, f"Объявить войну — {enemy['name']}?",
+            f"Это обойдётся в {WAR_DECLARE_PC} ПК и сразу ударит по одобрению и стабильности. "
+            "Война увеличит расходы бюджета, замедлит рост экономики, а противник выставит "
+            "армию на трёх секторах фронта. Дивизии из резерва придётся перебросить вручную. "
+            "Объявить войну?",
+            yes="Объявить войну", no="Отмена", danger=True,
+        ):
+            return
+        try:
+            entry = self.state.declare_war(country_id)
+        except GameError as exc:
+            self.app.toast(str(exc), "error")
+            return
+        self.app.save_game()
+        war = self.state.war_with(country_id)
+        self.selected_war_id = war["id"] if war else None
+        self.map_selected_country = country_id
+        self.selected_sector = 1
+        self.refresh_all(preserve_scroll=True)
+        self.app.toast(entry["result"], "warning", 5600)
+
+    def on_war_move(self, war_id, src: int, dst: int):
+        try:
+            self.state.transfer_division(war_id, src, dst)
+        except GameError as exc:
+            self.app.toast(str(exc), "warning")
+            return
+        self.app.save_game()
+        self.refresh_all(preserve_scroll=True)
+
+    def on_war_order(self, war_id, sector_idx: int, order: str):
+        try:
+            self.state.set_sector_order(war_id, sector_idx, order)
+        except GameError as exc:
+            self.app.toast(str(exc), "warning")
+            return
+        self.app.save_game()
+        self.refresh_all(preserve_scroll=True)
+
+    def on_war_peace(self, war_id):
+        war = self.state.war_by_id(war_id)
+        if war is None:
+            return
+        enemy = get_country(war["enemy_id"])
+        avg = self.state.war_sector_avg(war)
+        result = self.state.war_peace_result(war)
+        label = RESULT_LABELS.get(result, result)
+        if not ask_confirm(
+            self, "Предложить мир?",
+            f"Текущий контроль фронта: {ru_number(avg, 0)}%. Условия мира сейчас: «{label}». "
+            f"Переговоры стоят {PEACE_PC} ПК и сразу завершат войну с {enemy['name']}.",
+            yes="Заключить мир", no="Продолжать войну",
+        ):
+            return
+        try:
+            entry = self.state.offer_peace(war_id)
+        except GameError as exc:
+            self.app.toast(str(exc), "error")
+            return
+        self.app.save_game()
+        self.selected_war_id = None
+        self.map_selected_country = None
+        self.refresh_all(preserve_scroll=True)
+        self.app.toast(entry["result"], "info", 5600)
+
+    def on_recruit(self):
+        try:
+            info = self.state.recruit_division()
+        except GameError as exc:
+            self.app.toast(str(exc), "error")
+            return
+        self.app.save_game()
+        self.refresh_all(preserve_scroll=True)
+        self.app.toast(
+            f"Дивизия отправлена на подготовку — в конце месяца пополнит резерв "
+            f"(расход {fmt_money(info['cost'])}).",
+            "success", 4600,
+        )
 
     def on_end_month(self):
         st = self.state

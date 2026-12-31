@@ -7,9 +7,13 @@ import json
 import pytest
 
 from app.countries import COUNTRIES, TOTAL_MONTHS
-from app.decrees import DECREES, DECREES_BY_ID
+from app.decrees import COMMON_DECREES, COUNTRY_DECREES, DECREES, DECREES_BY_ID, get_country_decrees
 from app.documents import DOCUMENT_TEMPLATES
-from app.engine import GameError, GameState, peek_save
+from app.engine import GameError, GameState, SAVE_VERSION, peek_save
+from app.warfare import (
+    ARMY_BASE, PEACE_BAD_LINE, PEACE_GOOD_LINE, RECRUIT_MONTHS,
+    WAR_DECLARE_PC, WAR_GROWTH_DRAG, WAR_SPEND_PCT,
+)
 
 
 def play_advisor(country_id: str, seed: int = 42) -> GameState:
@@ -243,7 +247,7 @@ def test_save_load_roundtrip(tmp_path):
     path = tmp_path / "save.json"
     state.save(path)
     raw = json.loads(path.read_text(encoding="utf-8"))
-    assert raw["version"] == 1
+    assert raw["version"] == SAVE_VERSION == 2
     loaded = GameState.load(path)
     assert loaded.to_dict() == state.to_dict()
     assert loaded.country_id == state.country_id
@@ -274,6 +278,254 @@ def test_load_bad_file_raises_game_error(tmp_path):
     wrong.write_text(json.dumps({"version": 999, "state": {}}), encoding="utf-8")
     with pytest.raises(GameError):
         GameState.load(wrong)
+
+
+def test_save_v1_is_migrated_with_army_defaults(tmp_path):
+    state = GameState("poland", seed=43)
+    payload = state.to_dict()
+    payload["version"] = 1
+    for field in ("army_reserve", "recruits", "wars", "wars_finished"):
+        payload["state"].pop(field)
+    legacy = tmp_path / "legacy.json"
+    legacy.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    loaded = GameState.load(legacy)
+    assert loaded.country_id == "poland"
+    assert loaded.army_reserve == ARMY_BASE["poland"]
+    assert loaded.recruits == [] and loaded.wars == [] and loaded.wars_finished == []
+    assert peek_save(legacy)["country_id"] == "poland"
+    # сохранение после миграции уже новой версии
+    upgraded = tmp_path / "upgraded.json"
+    loaded.save(upgraded)
+    assert json.loads(upgraded.read_text(encoding="utf-8"))["version"] == SAVE_VERSION
+
+
+def test_country_decree_catalogs_differ_and_are_valid():
+    catalogs = {}
+    for country in COUNTRIES:
+        cid = country["id"]
+        catalog = get_country_decrees(cid)
+        ids = [d["id"] for d in catalog]
+        assert len(ids) == len(set(ids))
+        assert len(catalog) == len(COMMON_DECREES) + len(COUNTRY_DECREES[cid])
+        assert len(catalog) >= 40
+        assert {d["id"] for d in COMMON_DECREES} <= set(ids)
+        for decree in catalog:
+            assert decree["country"] in (None, cid)
+            assert decree["effects"] and decree["category"] and decree["cost"] > 0
+        catalogs[cid] = frozenset(ids)
+    assert len({catalog for catalog in catalogs.values()}) == len(COUNTRIES)
+    # национальный указ своей страны доступен, чужой — нет
+    state = GameState("russia", seed=47)
+    own = next(d for d in COUNTRY_DECREES["russia"]
+               if d["id"] in {x["id"] for x in state.decrees_catalog()})
+    assert "ru_arctic_route" in catalogs["russia"]
+    assert "ru_arctic_route" not in catalogs["china"]
+    state.pc = 100.0
+    state.issue_decree("ru_arctic_route")
+    assert "ru_arctic_route" in state.decrees_done
+    other = GameState("china", seed=47)
+    other.pc = 100.0
+    with pytest.raises(GameError):
+        other.issue_decree(own["id"])
+    with pytest.raises(GameError):
+        other.issue_decree("us_chips")
+
+
+def test_political_capital_has_no_upper_limit():
+    state = GameState("germany", seed=53)
+    state.pc = 250.0
+    state.apply_effects({"pc": 40.0})
+    assert state.pc == pytest.approx(290.0)
+    state.apply_effects({"pc": 15.0})
+    assert state.pc == pytest.approx(305.0)
+    state.inbox = []
+    state.end_month()
+    assert state.pc > 305.0
+    # бюджетный манёвр тоже не режет ПК до сотни
+    state.pc = 180.0
+    state.apply_fiscal_policy(state.tax_rate + 1.0, state.spending_rate)
+    assert state.pc == pytest.approx(177.0)
+    # указ издан при ПК заметно выше 100
+    state.pc = 400.0
+    state.issue_decree("deregulation")
+    assert state.pc == pytest.approx(400.0 - DECREES_BY_ID["deregulation"]["cost"])
+
+
+def test_declare_war_costs_pc_and_creates_three_sectors():
+    state = GameState("russia", seed=59)
+    state.pc = 50.0
+    approval_before = state.approval
+    entry = state.declare_war("kazakhstan")
+    assert state.pc == pytest.approx(50.0 - WAR_DECLARE_PC)
+    assert "Война объявлена" in entry["result"]
+    war = state.war_with("kazakhstan")
+    assert war is not None
+    assert len(war["sectors"]) == 3
+    assert [s["control"] for s in war["sectors"]] == [50.0, 50.0, 50.0]
+    assert [s["player"] for s in war["sectors"]] == [0, 0, 0]
+    assert sum(s["enemy"] for s in war["sectors"]) >= 3
+    assert war["support"] > 0
+    assert state.approval < approval_before
+    with pytest.raises(GameError):
+        state.declare_war("kazakhstan")
+    with pytest.raises(GameError):
+        state.declare_war("russia")
+    assert state.advisor_brief("war")
+
+
+def test_war_transfers_orders_and_battle():
+    state = GameState("russia", seed=61)
+    state.pc = 50.0
+    state.declare_war("kazakhstan")
+    war = state.war_with("kazakhstan")
+    wid = war["id"]
+    reserve = state.army_reserve
+    state.transfer_division(wid, -1, 1)
+    state.transfer_division(wid, -1, 1)
+    state.transfer_division(wid, 1, 0)
+    assert state.army_reserve == reserve - 2
+    assert war["sectors"][1]["player"] == 1
+    assert war["sectors"][0]["player"] == 1
+    with pytest.raises(GameError):
+        state.transfer_division(wid, 2, -1)  # на правом фланге пусто
+    with pytest.raises(GameError):
+        state.set_sector_order(wid, 99, "attack")
+    state.set_sector_order(wid, 0, "attack")
+    assert war["sectors"][0]["order"] == "attack"
+    with pytest.raises(GameError):
+        state.set_sector_order(wid, 0, "charge")
+    before_months = war["months"]
+    state.inbox = []
+    report = state.end_month()
+    assert war["months"] == before_months + 1
+    assert any("Фронт с Казахстан" in h for h in report["highlights"])
+    assert state.army_total() >= 0
+
+
+def test_recruit_division_arrives_next_month():
+    state = GameState("france", seed=67)
+    state.pc = 50.0
+    reserve = state.army_reserve
+    old_treasury_debt = state.debt_stock
+    cost = state.division_cost()
+    info = state.recruit_division()
+    assert state.recruits and len(state.recruits) == 1
+    assert state.pc == pytest.approx(50.0 - 2)
+    assert info["cost"] == pytest.approx(cost)
+    state.pc = 0.0
+    with pytest.raises(GameError):
+        state.recruit_division()
+    state.inbox = []
+    assert RECRUIT_MONTHS == 1
+    state.end_month()
+    assert state.recruits == []
+    assert state.army_reserve == reserve + 1
+    assert state.debt_stock >= old_treasury_debt  # дивизия оплачена из казны/займов
+
+
+def test_war_economy_effects():
+    state = GameState("usa", seed=71)
+    base_budget = state.budget_preview()
+    base_growth = state.forecast_growth_real()
+    old_stability = state.stability
+    state.pc = 50.0
+    state.declare_war("canada")
+    war_budget = state.budget_preview()
+    assert war_budget["war_spend"] == pytest.approx(state.gdp * WAR_SPEND_PCT / 100.0 / 12.0)
+    assert war_budget["expenses"] - base_budget["expenses"] == pytest.approx(war_budget["war_spend"])
+    expected_growth = base_growth - WAR_GROWTH_DRAG + 0.020 * (state.stability - old_stability)
+    assert state.forecast_growth_real() == pytest.approx(expected_growth)
+
+
+def test_peace_deal_outcomes():
+    state = GameState("brazil", seed=73)
+    state.pc = 100.0
+    state.declare_war("argentina")
+    war = state.war_with("argentina")
+    wid = war["id"]
+    # выгодный мир
+    for sec in war["sectors"]:
+        sec["control"] = PEACE_GOOD_LINE + 10
+    assert state.war_peace_result(war) == "peace_good"
+    approval_before = state.approval
+    entry = state.offer_peace(wid)
+    assert entry["war_result"] == "peace_good"
+    assert state.war_with("argentina") is None
+    assert state.wars_finished[-1]["result"] == "peace_good"
+    assert state.approval > approval_before
+    with pytest.raises(GameError):
+        state.offer_peace(wid)
+    # невыгодный мир
+    state.declare_war("argentina")
+    war2 = state.war_with("argentina")
+    for sec in war2["sectors"]:
+        sec["control"] = PEACE_BAD_LINE - 10
+    assert state.war_peace_result(war2) == "peace_bad"
+    entry2 = state.offer_peace(war2["id"])
+    assert entry2["war_result"] == "peace_bad"
+    # нейтральный мир
+    state.declare_war("argentina")
+    war3 = state.war_with("argentina")
+    for sec in war3["sectors"]:
+        sec["control"] = 50.0
+    assert state.war_peace_result(war3) == "peace_status"
+    state.offer_peace(war3["id"])
+    assert state.wars_finished[-1]["result"] == "peace_status"
+
+
+def test_war_victory_and_defeat_in_battle():
+    state = GameState("china", seed=79)
+    state.pc = 100.0
+    state.declare_war("kazakhstan")
+    war = state.war_with("kazakhstan")
+    wid = war["id"]
+    # готовим явную победу: враг почти разбит, контроль высокий
+    for sec in war["sectors"]:
+        sec["control"] = 89.0
+        sec["player"] = 20
+        sec["enemy"] = 1
+        sec["order"] = "attack"
+    state.inbox = []
+    state.end_month()
+    assert state.war_by_id(wid) is None
+    assert state.wars_finished[-1]["result"] == "victory"
+    assert state.wars_finished[-1]["enemy_id"] == "kazakhstan"
+    assert "Победа" in state.wars_finished[-1]["result_label"]
+    # теперь явное поражение
+    state.pc = 100.0
+    state.declare_war("japan")
+    war2 = state.war_with("japan")
+    for sec in war2["sectors"]:
+        sec["control"] = 10.0
+        sec["player"] = 1
+        sec["enemy"] = 30
+        sec["order"] = "defend"
+    state.inbox = []
+    state.end_month()
+    assert state.war_with("japan") is None
+    assert state.wars_finished[-1]["result"] == "defeat"
+    assert "Поражение" in state.wars_finished[-1]["result_label"]
+
+
+def test_war_survives_save_roundtrip(tmp_path):
+    state = GameState("turkey", seed=83)
+    state.pc = 100.0
+    state.declare_war("poland")
+    war = state.war_with("poland")
+    state.transfer_division(war["id"], -1, 0)
+    state.set_sector_order(war["id"], 0, "attack")
+    state.recruit_division()
+    path = tmp_path / "war_save.json"
+    state.save(path)
+    loaded = GameState.load(path)
+    assert loaded.to_dict() == state.to_dict()
+    lw = loaded.war_with("poland")
+    assert lw["sectors"][0]["player"] == 1
+    assert lw["sectors"][0]["order"] == "attack"
+    assert len(loaded.recruits) == 1
+    # продолжение партии не падает
+    loaded.inbox = []
+    loaded.end_month()
 
 
 def test_no_decision_run_does_not_crash():

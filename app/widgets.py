@@ -120,7 +120,7 @@ class Bar(tk.Canvas):
         self._color = color
         self._track = track
         self._height = height
-        self.bind("<Configure>", lambda _e: self._draw())
+        self.bind("<Configure>", lambda _e=None: self._draw())
 
     def set(self, value: float, color: str | None = None):
         self._value = max(0.0, min(100.0, float(value)))

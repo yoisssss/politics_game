@@ -6,7 +6,7 @@ import tkinter as tk
 from tkinter import ttk
 
 from .countries import FISCAL_COOLDOWN, FISCAL_PC_COST
-from .decrees import DECREES, DECREE_CATEGORIES
+from .decrees import DECREE_CATEGORIES
 from .documents import DOC_TYPES
 from .engine import MAX_SPEND, MAX_TAX, MIN_SPEND, MIN_TAX
 from .theme import COLORS, change_color, f
@@ -279,17 +279,18 @@ def render_decrees(screen) -> None:
     content = tk.Frame(body, bg=COLORS["bg"])
     content.pack(fill="x", padx=(0, 10), pady=(0, 18))
 
+    catalog = st.decrees_catalog()
     _section_title(content, "Каталог указов",
-                   f"Указы действуют сразу и до конца партии. У вас {int(round(st.pc))} ПК, "
-                   f"прибавка — {ru_number(st.pc_income(), 1)} ПК в месяц.")
+                   f"Общие и национальные указы: {len(catalog)}. Действуют сразу и до конца партии. "
+                   f"У вас {int(round(st.pc))} ПК, прибавка — {ru_number(st.pc_income(), 1)} ПК в месяц.")
 
-    statuses = {d["id"]: st.decree_status(d) for d in DECREES}
+    statuses = {d["id"]: st.decree_status(d) for d in catalog}
     done_count = sum(1 for s, _ in statuses.values() if s == "done")
     avail_count = sum(1 for s, _ in statuses.values() if s == "available")
     stat_row = tk.Frame(content, bg=COLORS["bg"])
     stat_row.pack(fill="x", pady=(0, 10))
     for text, color in (
-        (f"Издано: {done_count} из {len(DECREES)}", COLORS["text_soft"]),
+        (f"Издано: {done_count} из {len(catalog)}", COLORS["text_soft"]),
         (f"Доступно сейчас: {avail_count}", COLORS["green"]),
         (f"Ждут условий: {sum(1 for s, _ in statuses.values() if s == 'locked')}", COLORS["orange"]),
     ):
@@ -315,12 +316,12 @@ def render_decrees(screen) -> None:
     best = st.best_decree()
     best_id = best["id"] if best else None
     score_map = {d["id"]: score for score, d in st.ranked_decrees(affordable=False)}
-    order_index = {d["id"]: i for i, d in enumerate(DECREES)}
+    order_index = {d["id"]: i for i, d in enumerate(catalog)}
 
     if screen.decree_filter == "Все":
-        shown = list(DECREES)
+        shown = list(catalog)
     else:
-        shown = [d for d in DECREES if d["category"] == screen.decree_filter]
+        shown = [d for d in catalog if d["category"] == screen.decree_filter]
 
     group_order = {"available": 0, "no_pc": 1, "locked": 2, "done": 3}
 
@@ -365,6 +366,10 @@ def _decree_card(screen, parent: tk.Frame, decree: dict, status_info: tuple[str,
     top.pack(fill="x")
     chip(top, decree["category"].upper(), fg=cat_color, bg=COLORS["card2"] if not is_done else COLORS["panel2"],
          size=8, padx=8, pady=3).pack(side="left")
+    if decree.get("country"):
+        chip(top, "НАЦИОНАЛЬНЫЙ УКАЗ", fg=COLORS["accent"],
+             bg=COLORS["card2"] if not is_done else COLORS["panel2"],
+             size=8, padx=8, pady=3).pack(side="left", padx=(6, 0))
 
     cost_fg = COLORS["dim"] if is_done else (COLORS["accent"] if st.pc >= decree["cost"] else COLORS["orange"])
     tk.Label(top, text=f"{decree['cost']} ПК", bg=bg, fg=cost_fg,

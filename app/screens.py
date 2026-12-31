@@ -8,7 +8,7 @@ from pathlib import Path
 from tkinter import messagebox, ttk
 
 from .countries import COUNTRIES, DIFFICULTY_COLORS, get_country
-from .decrees import DECREES
+from .decrees import COMMON_DECREES, COUNTRY_DECREES
 from .dialogs import RulesDialog, ask_confirm
 from .documents import DOCUMENT_TEMPLATES
 from .engine import GameError, GameState, peek_save
@@ -275,8 +275,10 @@ class CountrySelectScreen(tk.Frame):
                  bg=COLORS["bg"], fg=COLORS["muted"], font=("Segoe UI", 10)).pack(anchor="w", pady=(2, 0))
         right = tk.Frame(header, bg=COLORS["bg"])
         right.pack(side="right", anchor="e")
+        decrees_per_country = len(COMMON_DECREES) + len(next(iter(COUNTRY_DECREES.values())))
         tk.Label(right, text=f"{len(COUNTRIES)} стран  ·  48 месяцев  ·  "
-                             f"{len(DECREES)} {ru_plural(len(DECREES), 'указ', 'указа', 'указов')}  ·  "
+                             f"{decrees_per_country} указов у страны  ·  "
+                             f"карта мира и войны  ·  "
                              f"{len(DOCUMENT_TEMPLATES)} {ru_plural(len(DOCUMENT_TEMPLATES), 'сюжет', 'сюжета', 'сюжетов')}",
                  bg=COLORS["bg"], fg=COLORS["dim"], font=("Segoe UI", 9)).pack(side="right", padx=(0, 12))
         Btn(right, "Правила игры", self.app.show_rules, kind="secondary", size=9, padx=12, pady=6).pack(side="right")
