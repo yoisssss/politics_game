@@ -31,6 +31,13 @@ android.archs = arm64-v8a
 android.accept_sdk_license = True
 android.allow_backup = True
 
+# python-for-android: в ветке master (v2026.05.09) установка чистых
+# Python-зависимостей не передаёт pip платформенные теги Android, из-за чего
+# колёса вроде charset_normalizer-*-android_24_arm64_v8a.whl отклоняются.
+# В develop это исправлено; фиксируем проверенный коммит.
+p4a.branch = develop
+p4a.commit = 94e0dafad0c5e76a7f2ce4afd2630e41f3cb8ef9
+
 [buildozer]
 log_level = 2
 warn_on_root = 1
