@@ -1,0 +1,172 @@
+name: Сборка EXE и релиз
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# Сборки не должны обгонять друг друга: релизный тег и ассеты общие.
+concurrency:
+  group: release-build
+  cancel-in-progress: false
+
+env:
+  PYTHON_VERSION: "3.12"
+  EXE_NAME: KabinMinistrov
+
+jobs:
+  test:
+    name: Тесты движка
+    runs-on: windows-latest
+    steps:
+      - name: Клонирование репозитория
+        uses: actions/checkout@v5
+
+      - name: Python ${{ env.PYTHON_VERSION }}
+        uses: actions/setup-python@v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          architecture: x64
+
+      - name: Установка pytest
+        run: python -m pip install --disable-pip-version-check pytest
+
+      - name: Тесты
+        run: python -m pytest -q
+
+      - name: Проверка компиляции
+        run: python -m compileall -q app main.py
+
+  build:
+    name: Сборка EXE (Windows x64)
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - name: Клонирование репозитория
+        uses: actions/checkout@v5
+
+      - name: Python ${{ env.PYTHON_VERSION }}
+        uses: actions/setup-python@v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          architecture: x64
+
+      - name: Установка PyInstaller
+        run: python -m pip install --disable-pip-version-check pyinstaller
+
+      - name: Версия и тег релиза
+        id: meta
+        shell: bash
+        run: |
+          VERSION=$(python -c "import app; print(app.__version__)" | tr -d '\r\n')
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            TAG="${GITHUB_REF_NAME}"
+            VERSION="${TAG#v}"
+          else
+            TAG="v${VERSION}"
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "exe=${EXE_NAME}.exe" >> "$GITHUB_OUTPUT"
+          echo "Версия: ${VERSION} | тег: ${TAG} | файл: ${EXE_NAME}.exe"
+
+      - name: Ресурс версии Windows
+        run: python packaging/make_version_info.py build/version_info.txt
+
+      - name: Сборка EXE
+        run: >
+          python -m PyInstaller --noconfirm --clean --onefile --windowed
+          --name "${{ env.EXE_NAME }}"
+          --version-file build/version_info.txt
+          main.py
+
+      - name: Контрольная сумма SHA-256
+        shell: bash
+        run: |
+          cd dist
+          sha256sum "${{ steps.meta.outputs.exe }}" > "${{ steps.meta.outputs.exe }}.sha256"
+          cat "${{ steps.meta.outputs.exe }}.sha256"
+
+      - name: Проверка запуска EXE
+        shell: pwsh
+        run: |
+          $name = "${{ env.EXE_NAME }}"
+          $exe = Join-Path $PWD "dist/${{ steps.meta.outputs.exe }}"
+          $p = Start-Process -FilePath $exe -PassThru
+          $ok = $false
+          for ($i = 0; $i -lt 30; $i++) {
+            Start-Sleep -Milliseconds 500
+            $procs = @(Get-Process -Name $name -ErrorAction SilentlyContinue)
+            $win = $procs | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -like '*Кабинет министров*' }
+            if ($win) {
+              $ok = $true
+              Write-Host "EXE запущен: PID $($win[0].Id), окно '$($win[0].MainWindowTitle)'"
+              break
+            }
+            if ($p.HasExited -and $procs.Count -eq 0) {
+              Write-Host "Процесс завершился с кодом $($p.ExitCode)"
+              break
+            }
+          }
+          Get-Process -Name $name -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          if (-not $ok) {
+            Write-Error "EXE не запустился или не открыл окно игры"
+            exit 1
+          }
+
+      - name: Артефакт сборки
+        uses: actions/upload-artifact@v4
+        with:
+          name: KabinMinistrov-windows-x64
+          path: |
+            dist/${{ steps.meta.outputs.exe }}
+            dist/${{ steps.meta.outputs.exe }}.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Публикация в GitHub Releases
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          EXE: ${{ steps.meta.outputs.exe }}
+        run: |
+          set -euo pipefail
+          SHA=$(cut -d' ' -f1 "dist/${EXE}.sha256")
+          cat > release_notes.md <<EOF
+          ## Кабинет министров ${VERSION} — Windows x64
+
+          Один исполняемый файл: **${EXE}** — Python и что-либо ещё устанавливать не нужно.
+
+          ### Как запустить
+          1. Скачайте \`${EXE}\` из раздела **Assets** ниже.
+          2. Запустите файл двойным кликом.
+          3. Windows SmartScreen может предупредить, что издатель неизвестен (файл не подписан сертификатом): нажмите «Подробнее» → «Выполнить в любом случае».
+          4. Автосохранение хранится рядом с EXE в папке \`saves/savegame.json\`.
+
+          ### Контрольная сумма (SHA-256)
+          \`\`\`
+          ${SHA}  ${EXE}
+          \`\`\`
+          Сверьте её с файлом \`${EXE}.sha256\` из релиза.
+
+          ### Что нового
+          - Автоматическая сборка из ветки \`main\` / тега \`${TAG}\`.
+          - Исходный код и описание игры — в [README](https://github.com/${GITHUB_REPOSITORY}#readme).
+
+          > Версия в файле — \`${VERSION}\`, коммит — \`${GITHUB_SHA}\`.
+          EOF
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" "dist/${EXE}" "dist/${EXE}.sha256" --clobber
+            gh release edit "${TAG}" --title "Кабинет министров ${VERSION}" --notes-file release_notes.md --latest
+          else
+            gh release create "${TAG}" "dist/${EXE}" "dist/${EXE}.sha256" \
+              --title "Кабинет министров ${VERSION}" \
+              --notes-file release_notes.md \
+              --latest
+          fi

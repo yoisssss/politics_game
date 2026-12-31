@@ -9,3 +9,8 @@ venv/
 # Автосохранения игры (создаются при запуске)
 saves/
 *.log
+
+# Сборка PyInstaller
+build/
+dist/
+*.spec

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 import tkinter as tk
 from pathlib import Path
 from tkinter import messagebox, ttk
@@ -17,7 +18,15 @@ from .utils import (
 )
 from .widgets import Bar, Btn, ScrollFrame, autowrap, draw_avatar, setup_ttk_styles
 
-BASE_DIR = Path(__file__).resolve().parent.parent
+
+def resolve_base_dir() -> Path:
+    """Папка для saves/ и данных: рядом с .exe в сборке PyInstaller, иначе корень проекта."""
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parent.parent
+
+
+BASE_DIR = resolve_base_dir()
 SAVE_PATH = BASE_DIR / "saves" / "savegame.json"
 
 # Родительный падеж для фразы «Вы — президент Турции».

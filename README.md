@@ -102,6 +102,12 @@ game/
 ├── run_game.bat         запуск для Windows
 ├── requirements.txt     зависимости для разработки/тестов (игре не нужны)
 ├── README.md
+├── .github/
+│   ├── ISSUE_TEMPLATE/  шаблоны issues: ошибка, идея, баланс
+│   └── workflows/
+│       └── build-release.yml  тесты, сборка EXE и публикация релиза
+├── packaging/
+│   └── make_version_info.py   ресурс версии Windows для EXE
 ├── app/
 │   ├── countries.py     16 стран, стартовые показатели, константы баланса
 │   ├── decrees.py       24 указа в 6 категориях
@@ -118,6 +124,36 @@ game/
 └── tests/
     └── test_engine.py   тесты движка
 ```
+
+## Сборка EXE и релизы
+
+Готовый `KabinMinistrov.exe` (Windows x64, один файл, Python устанавливать не нужно) публикуется
+автоматически через GitHub Actions:
+
+- **Скачать:** https://github.com/yoisssss/politics_game/releases/latest (раздел **Assets**:
+  `KabinMinistrov.exe` и контрольная сумма `KabinMinistrov.exe.sha256`).
+- **Когда запускается сборка** (`.github/workflows/build-release.yml`): при каждом пуше в `main`,
+  при пуше тега вида `v*` и вручную через кнопку **Run workflow** на вкладке Actions.
+- **Что делает workflow:** прогоняет 31 тест, собирает EXE через PyInstaller, проверяет, что EXE
+  запускается и открывает окно игры, сохраняет артефакт сборки и создаёт/обновляет GitHub Release
+  с тегом `v<версия>`. Версия берётся из `app/__init__.py` (`__version__`); при пуше тега `v1.2.3`
+  версией релиза считается версия из тега.
+- **Где сохраняется прогресс:** рядом с EXE в папке `saves/savegame.json` (если запускать из исходников —
+  в папке проекта).
+- EXE не подписан сертификатом, поэтому Windows SmartScreen может показать предупреждение:
+  «Подробнее» → «Выполнить в любом случае».
+- Если релиз для текущей версии уже существует, следующий пуш в `main` обновляет его файлы
+  (ассеты заменяются) — версию стоит поднимать в `app/__init__.py` перед публикацией нового релиза.
+
+Локальная сборка (Windows, Python 3.10+):
+
+```text
+pip install pyinstaller
+python packaging/make_version_info.py build/version_info.txt
+python -m PyInstaller --noconfirm --clean --onefile --windowed --name KabinMinistrov --version-file build/version_info.txt main.py
+```
+
+Готовый файл появится в `dist/KabinMinistrov.exe` (папки `build/`, `dist/` и `*.spec` в `.gitignore`).
 
 ## Обратная связь
 
