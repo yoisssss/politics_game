@@ -145,7 +145,7 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
 
       - name: Java 17 для Android SDK/Gradle
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "17"
@@ -168,6 +168,9 @@ jobs:
           python -m pip install --disable-pip-version-check buildozer "cython<3"
           buildozer --version || true
 
+      - name: Патч Buildozer (pre-release build-tools)
+        run: python packaging/patch_buildozer.py
+
       - name: Подготовка исходников Android и версии
         run: python packaging/prepare_android.py
 
@@ -175,7 +178,7 @@ jobs:
         run: python -m compileall -q android/src
 
       - name: Кэш Buildozer (SDK, NDK, dists)
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.buildozer
