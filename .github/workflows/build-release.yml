@@ -196,18 +196,21 @@ jobs:
             echo "Секрет ANDROID_DEBUG_KEYSTORE_B64 не задан"
             exit 1
           fi
-          mkdir -p "$HOME/.android"
-          printf '%s' "${ANDROID_DEBUG_KEYSTORE_B64}" | base64 -d > "$HOME/.android/debug.keystore"
-          chmod 600 "$HOME/.android/debug.keystore"
+          printf '%s' "${ANDROID_DEBUG_KEYSTORE_B64}" | base64 -d > "${RUNNER_TEMP}/kabmin-release.keystore"
+          chmod 600 "${RUNNER_TEMP}/kabmin-release.keystore"
 
       - name: Сборка APK
         working-directory: android
         env:
           BUILDOZER_WARN_ON_ROOT: "0"
+          P4A_RELEASE_KEYSTORE: ${{ runner.temp }}/kabmin-release.keystore
+          P4A_RELEASE_KEYALIAS: androiddebugkey
+          P4A_RELEASE_KEYSTORE_PASSWD: android
+          P4A_RELEASE_KEYALIAS_PASSWD: android
         run: |
           set -euo pipefail
           unset ANDROID_HOME ANDROID_SDK_ROOT ANDROID_NDK_HOME ANDROID_NDK_ROOT || true
-          buildozer -v android debug
+          buildozer -v android release
 
       - name: Подготовка APK и SHA-256
         shell: bash
@@ -221,6 +224,7 @@ jobs:
           fi
           mkdir -p dist
           cp "${APK}" "dist/${APK_NAME}"
+          python packaging/verify_apk_cert.py "dist/${APK_NAME}"
           cd dist
           sha256sum "${APK_NAME}" > "${APK_NAME}.sha256"
           ls -lh "${APK_NAME}" "${APK_NAME}.sha256"

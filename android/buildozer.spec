@@ -12,7 +12,7 @@ source.dir = src
 source.include_exts = py,png,jpg,kv,atlas,ttf,json
 
 # Версию синхронизирует packaging/prepare_android.py из app/__init__.py
-version = 1.2.2
+version = 1.2.3
 
 # Python 3 + Kivy 2.3.2; чистый Python, без tkinter
 requirements = python3,kivy==2.3.2
@@ -30,6 +30,8 @@ android.minapi = 24
 android.archs = arm64-v8a
 android.accept_sdk_license = True
 android.allow_backup = True
+# Собираем подписанный release-APK (подпись задаётся через P4A_RELEASE_* в CI)
+android.release_artifact = apk
 
 # python-for-android: в ветке master (v2026.05.09) установка чистых
 # Python-зависимостей не передаёт pip платформенные теги Android, из-за чего
