@@ -57,7 +57,7 @@ def main() -> int:
     out = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "build" / "version_info.txt"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(build_version_info(app.__version__), encoding="utf-8")
-    print(f"version_info: {out} (версия {app.__version__})")
+    print(f"version_info: {out} (version {app.__version__})")
     return 0
 
 
