@@ -12,7 +12,7 @@ source.dir = src
 source.include_exts = py,png,jpg,kv,atlas,ttf,json
 
 # Версию синхронизирует packaging/prepare_android.py из app/__init__.py
-version = 1.2.0
+version = 1.2.1
 
 # Python 3 + Kivy 2.3.2; чистый Python, без tkinter
 requirements = python3,kivy==2.3.2

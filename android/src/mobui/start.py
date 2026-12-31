@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from kivy.animation import Animation
 from kivy.metrics import dp
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.floatlayout import FloatLayout
@@ -184,6 +185,8 @@ class CountrySelectScreen(FloatLayout):
         self._fill_dossier(box, get_country(self.selected_id))
         scroll._sync_layout()
         scroll.scroll_to_top()
+        scroll.opacity = 0.35
+        Animation(opacity=1.0, d=0.2, t="out_quad").start(scroll)
 
     def _fill_dossier(self, box, c: dict):
         head = hbox(spacing=10, padding=(0, 2, 0, 0))
@@ -248,7 +251,8 @@ class CountrySelectScreen(FloatLayout):
             top.add_widget(LineLabel(ru_number(val, 0), size=10.5, bold=True, color=COLORS["text"],
                                      size_hint_x=None, width=dp(38), align="right"))
             cell.add_widget(top)
-            cell.add_widget(Bar(value=val, color=bar_color, bg=COLORS["panel"], thickness=5))
+            cell.add_widget(Bar(value=val, color=bar_color, bg=COLORS["panel"], thickness=5,
+                                animate=True))
             idx_grid.add_widget(cell)
         box.add_widget(idx_grid)
 

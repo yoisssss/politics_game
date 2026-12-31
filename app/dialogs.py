@@ -6,6 +6,7 @@ import tkinter as tk
 from tkinter import font as tkfont
 from tkinter import ttk
 
+from .anim import fade_window_in
 from .theme import COLORS, f, change_color
 from .utils import (
     fmt_money, fmt_pct, fmt_pp, ru_number,
@@ -38,6 +39,7 @@ def _make_modal(parent: tk.Misc, title: str, width: int, height: int, resizable=
     win.transient(parent.winfo_toplevel())
     center_window(win, parent, width, height)
     win.grab_set()
+    fade_window_in(win)
     return win
 
 
@@ -79,6 +81,7 @@ class MonthReportDialog(tk.Toplevel):
         self.bind("<Return>", lambda _e: self._close())
         self.bind("<Escape>", lambda _e: self._close())
         self.protocol("WM_DELETE_WINDOW", self._close)
+        fade_window_in(self)
 
     def _close(self):
         try:
@@ -212,6 +215,7 @@ class FinalDialog(tk.Toplevel):
         self._build()
         self.protocol("WM_DELETE_WINDOW", self._menu)
         self.bind("<Escape>", lambda _e: self._menu())
+        fade_window_in(self)
 
     def _finish(self):
         try:
@@ -263,7 +267,8 @@ class FinalDialog(tk.Toplevel):
         tk.Label(bar_col, text="Оценка правления", bg=COLORS["panel"], fg=COLORS["muted"],
                  font=f(8, "bold")).pack(anchor="w")
         score_bar = Bar(bar_col, width=420, height=12, value=float(o.get("score", 0)),
-                        color=COLORS["green"] if o.get("score", 0) >= 64 else COLORS["accent"], bg=COLORS["panel"])
+                        color=COLORS["green"] if o.get("score", 0) >= 64 else COLORS["accent"], bg=COLORS["panel"],
+                        animate_in=True)
         score_bar.pack(fill="x", pady=(6, 0))
 
         # Показатели
@@ -340,6 +345,7 @@ class RulesDialog(tk.Toplevel):
         self._build()
         self.bind("<Escape>", lambda _e: self._close())
         self.protocol("WM_DELETE_WINDOW", self._close)
+        fade_window_in(self)
 
     def _close(self):
         try:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 
+from kivy.animation import Animation
 from kivy.clock import Clock
 from kivy.metrics import dp
 from kivy.uix.boxlayout import BoxLayout
@@ -388,7 +389,7 @@ class GameScreen(FloatLayout):
         st = self.state
         self.lbl_month.set_text(month_label(st.turn))
         self.lbl_month_sub.set_text(f"Месяц {st.turn}/{TOTAL_MONTHS} · осталось {st.months_left}")
-        self.turn_bar.set_value(st.turn / TOTAL_MONTHS * 100.0)
+        self.turn_bar.set_value(st.turn / TOTAL_MONTHS * 100.0, animate=True)
         self.pc_pill_value.set_text(f"ПК  {int(round(st.pc))}")
         self.pc_pill_sub.set_text(f"+{ru_number(st.pc_income(), 1)} ПК в месяц")
         last = st.turn >= TOTAL_MONTHS
@@ -472,6 +473,8 @@ class GameScreen(FloatLayout):
         self._render_active_tab()
         self.content_scroll.scroll_to_top()
         self._scroll_target = None
+        self.content_scroll.opacity = 0.35
+        Animation(opacity=1.0, d=0.18, t="out_quad").start(self.content_scroll)
         self.update_assistant()
 
     def set_advisor_topic(self, topic: str):

@@ -203,7 +203,7 @@ def show_final(app, state, on_action=None) -> Modal:
     score_panel.add_widget(LineLabel("Оценка правления", size=8.5, bold=True, color=COLORS["muted"]))
     from .widgets import Bar
     score_panel.add_widget(Bar(value=score, color=COLORS["green"] if score >= 64 else COLORS["accent"],
-                               bg=COLORS["panel2"], thickness=10))
+                               bg=COLORS["panel2"], thickness=10, animate=True))
     box.add_widget(score_panel)
 
     eps = " п.п."

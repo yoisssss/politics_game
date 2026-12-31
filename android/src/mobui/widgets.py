@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import math
+import time
 from typing import Callable, Iterable
 
+from kivy.animation import Animation
 from kivy.clock import Clock
 from kivy.graphics import (
     Color, Ellipse, Line, Quad, Rectangle, RoundedRectangle, StencilPop,
@@ -219,6 +222,8 @@ NAV_STYLE = {"bg": COLORS["panel"], "hover": COLORS["panel2"],
 class Btn(Button):
     """Кнопка с закруглёнными углами и тёмными стилями."""
 
+    press_mix = NumericProperty(0.0)
+
     def __init__(self, text: str = "", on_press: Callable[[], None] | None = None,
                  kind: str = "secondary", size: float = 12, bold: bool = False,
                  height: float | None = None, width: float | None = None,
@@ -243,6 +248,7 @@ class Btn(Button):
             self._rect = RoundedRectangle(pos=self.pos, size=self.size, radius=[self._radius])
         self.bind(pos=self._sync_rect, size=self._sync_rect)
         self.bind(state=self._on_state, disabled=self._on_state)
+        self.bind(press_mix=self._apply_colors)
         if on_press is not None:
             self.bind(on_release=lambda *_: on_press())
         self._apply_colors()
@@ -275,17 +281,23 @@ class Btn(Button):
         self._rect.radius = [r]
 
     def _on_state(self, *_args):
-        self._apply_colors()
+        Animation.cancel_all(self, "press_mix")
+        if self.disabled:
+            self.press_mix = 0.0
+            self._apply_colors()
+            return
+        target = 1.0 if self.state == "down" else 0.0
+        Animation(press_mix=target, d=0.07 if target > 0.5 else 0.16,
+                  t="out_quad").start(self)
 
-    def _apply_colors(self):
+    def _apply_colors(self, *_args):
         default = BTN_STYLES["secondary"]
         if self.disabled:
             bg = self._style.get("disabled_bg", default["disabled_bg"])
             fg = self._style.get("disabled_fg", default["disabled_fg"])
-        elif self.state == "down":
-            bg, fg = self._style["hover"], self._style["fg"]
         else:
-            bg, fg = self._style["bg"], self._style["fg"]
+            bg = blend(self._style["bg"], self._style["hover"], self.press_mix)
+            fg = self._style["fg"]
         self._color.rgba = rgba(bg)
         self.color = rgba(fg)
 
@@ -415,12 +427,14 @@ class Bar(Widget):
     value = NumericProperty(0.0)
 
     def __init__(self, value: float = 0.0, color: str | None = COLORS["accent"],
-                 bg: str | None = COLORS["panel2"], thickness: float = 6, **kw):
+                 bg: str | None = COLORS["panel2"], thickness: float = 6,
+                 animate: bool = False, **kw):
         kw.setdefault("size_hint_y", None)
         kw.setdefault("size_hint_x", 1)
         super().__init__(**kw)
         self.height = dp(thickness)
-        self.value = float(value)
+        initial = max(0.0, min(100.0, float(value)))
+        self.value = 0.0 if (animate and initial > 0) else initial
         self._bg = bg or COLORS["panel2"]
         self._color_hex = color or COLORS["accent"]
         self._radius = dp(max(1.0, thickness / 2.0))
@@ -431,6 +445,8 @@ class Bar(Widget):
             self._fg_rect = RoundedRectangle(pos=self.pos, size=(0, self.height), radius=[self._radius])
         self.bind(pos=self._sync, size=self._sync, value=self._sync)
         self._sync()
+        if animate and initial > 0:
+            Clock.schedule_once(lambda _dt: self.animate_to(initial), 0)
 
     def _sync(self, *_args):
         self._bg_rect.pos = self.pos
@@ -441,11 +457,28 @@ class Bar(Widget):
         self._fg_rect.size = (w, self.height)
         self._fg_rect.radius = [min(self._radius, w / 2.0)] if w > 0 else [0]
 
-    def set_value(self, value: float, color: str | None = None):
-        self.value = float(value)
+    def _set_color(self, color: str | None):
         if color is not None:
             self._color_hex = color
             self._fg_color.rgba = rgba(color)
+
+    def animate_to(self, value: float, color: str | None = None, duration: float = 0.45):
+        self._set_color(color)
+        target = max(0.0, min(100.0, float(value)))
+        Animation.cancel_all(self, "value")
+        if duration <= 0:
+            self.value = target
+            return
+        Animation(value=target, d=duration, t="out_cubic").start(self)
+
+    def set_value(self, value: float, color: str | None = None, animate: bool = False):
+        self._set_color(color)
+        target = max(0.0, min(100.0, float(value)))
+        if animate and abs(target - float(self.value)) > 0.01:
+            self.animate_to(target)
+            return
+        Animation.cancel_all(self, "value")
+        self.value = target
 
 
 class Avatar(Widget):
@@ -561,6 +594,12 @@ class VScroll(Widget):
         self._drag = False
         self._start_scroll = 0.0
         self._start_pos = 0.0
+        self._vel = 0.0
+        self._last_t = 0.0
+        self._last_scroll = 0.0
+        self._fling_ev = None
+        self._smooth_ev = None
+        self._anim_gen = 0
         self._max_content_width = max_content_width
         self._radius_base = dp(radius)
         with self.canvas.before:
@@ -579,6 +618,11 @@ class VScroll(Widget):
         self.add_widget(self.content)
         self.content.bind(minimum_height=self._on_content)
         self.bind(pos=self._sync_layout, size=self._sync_layout)
+        self.bind(parent=self._on_parent_change)
+
+    def _on_parent_change(self, *_args):
+        if self.parent is None:
+            self._stop_animation()
 
     @property
     def scroll(self) -> float:
@@ -625,8 +669,86 @@ class VScroll(Widget):
     def scroll_by(self, delta: float):
         self.set_scroll(self._scroll + delta)
 
-    def scroll_to_top(self):
-        self.set_scroll(0.0)
+    def scroll_to_top(self, animate: bool = False):
+        if animate and self._scroll > 1.0:
+            self.smooth_scroll_to(0.0)
+        else:
+            self.set_scroll(0.0)
+
+    def _stop_fling(self):
+        if self._fling_ev is not None:
+            try:
+                self._fling_ev.cancel()
+            except Exception:
+                pass
+            self._fling_ev = None
+        self._vel = 0.0
+
+    def _stop_smooth(self):
+        if self._smooth_ev is not None:
+            try:
+                self._smooth_ev.cancel()
+            except Exception:
+                pass
+            self._smooth_ev = None
+
+    def _stop_animation(self):
+        self._stop_fling()
+        self._stop_smooth()
+        self._anim_gen += 1
+
+    def smooth_scroll_to(self, value: float, duration: float = 0.28):
+        target = max(0.0, min(self.max_scroll, float(value)))
+        if abs(target - self._scroll) < 0.5 or duration <= 0:
+            self._stop_animation()
+            self.set_scroll(target)
+            return
+        self._stop_animation()
+        self._anim_gen += 1
+        gen = self._anim_gen
+        start = self._scroll
+        elapsed = 0.0
+
+        def step(dt):
+            nonlocal elapsed
+            if gen != self._anim_gen:
+                self._smooth_ev = None
+                return False
+            elapsed += dt
+            t = min(1.0, elapsed / duration)
+            eased = 1.0 - (1.0 - t) ** 3
+            self.set_scroll(start + (target - start) * eased)
+            if t >= 1.0:
+                self._smooth_ev = None
+                return False
+            return True
+
+        self._smooth_ev = Clock.schedule_interval(step, 1.0 / 60.0)
+
+    def _start_fling(self, velocity: float):
+        self._stop_fling()
+        if self.max_scroll <= 0.0 or abs(velocity) < dp(40):
+            return
+        cap = dp(3200)
+        self._vel = max(-cap, min(cap, float(velocity)))
+        self._fling_ev = Clock.schedule_interval(self._fling_step, 1.0 / 60.0)
+
+    def _fling_step(self, dt):
+        if self._touch is not None or self.max_scroll <= 0.0:
+            self._stop_fling()
+            return False
+        self._vel *= math.exp(-5.5 * dt)
+        if abs(self._vel) < dp(24):
+            self._stop_fling()
+            return False
+        new_scroll = self._scroll + self._vel * dt
+        clamped = max(0.0, min(self.max_scroll, new_scroll))
+        if abs(clamped - new_scroll) > 0.01:
+            self.set_scroll(clamped)
+            self._stop_fling()
+            return False
+        self.set_scroll(clamped)
+        return True
 
     def on_touch_down(self, touch):
         if touch.is_mouse_scrolling:
@@ -640,10 +762,13 @@ class VScroll(Widget):
             return True
         if not self.collide_point(*touch.pos):
             return False
+        self._stop_animation()
         self._touch = touch
         self._drag = False
         self._start_scroll = self._scroll
         self._start_pos = touch.y
+        self._last_t = time.monotonic()
+        self._last_scroll = self._scroll
         super().on_touch_down(touch)
         touch.grab(self)
         return True
@@ -657,18 +782,31 @@ class VScroll(Widget):
         if not self._drag and abs(dy) > dp(6):
             self._drag = True
         if self._drag:
-            self.set_scroll(self._start_scroll - dy)
+            # Содержимое следует за пальцем: смахнули вниз — прокрутка вниз.
+            self.set_scroll(self._start_scroll + dy)
+            now = time.monotonic()
+            dt = now - self._last_t
+            if dt > 0:
+                inst = (self._scroll - self._last_scroll) / dt
+                self._vel = self._vel * 0.35 + inst * 0.65
+                self._last_t = now
+                self._last_scroll = self._scroll
             return True
         return super().on_touch_move(touch)
 
     def on_touch_up(self, touch):
         dragged = False
+        fling_vel = 0.0
         if self._touch is touch:
             self._touch = None
             dragged = self._drag
             self._drag = False
+            if dragged and (time.monotonic() - self._last_t) < 0.14:
+                fling_vel = self._vel
             touch.ungrab(self)
         res = super().on_touch_up(touch)
+        if fling_vel and abs(fling_vel) > dp(90):
+            self._start_fling(fling_vel)
         return True if dragged else res
 
 
@@ -691,6 +829,10 @@ class ChipRow(Widget):
         self._drag = False
         self._start_scroll = 0.0
         self._start_pos = 0.0
+        self._vel = 0.0
+        self._last_t = 0.0
+        self._last_scroll = 0.0
+        self._fling_ev = None
         with self.canvas.before:
             StencilPush()
             self._st_rect = Rectangle(pos=self.pos, size=self.size)
@@ -705,9 +847,51 @@ class ChipRow(Widget):
         self._box.bind(minimum_width=self._on_box_width)
         self.add_widget(self._box)
         self.bind(pos=self._sync_layout, size=self._sync_layout)
+        self.bind(parent=self._on_parent_change)
         if items:
             for widget in items:
                 self._box.add_widget(widget)
+
+    def _on_parent_change(self, *_args):
+        if self.parent is None:
+            self._stop_fling()
+
+    def _max_scroll(self) -> float:
+        return max(0.0, float(self._box.width) - float(self.width))
+
+    def _stop_fling(self):
+        if self._fling_ev is not None:
+            try:
+                self._fling_ev.cancel()
+            except Exception:
+                pass
+            self._fling_ev = None
+        self._vel = 0.0
+
+    def _start_fling(self, velocity: float):
+        self._stop_fling()
+        if self._max_scroll() <= 0.0 or abs(velocity) < dp(40):
+            return
+        cap = dp(3200)
+        self._vel = max(-cap, min(cap, float(velocity)))
+        self._fling_ev = Clock.schedule_interval(self._fling_step, 1.0 / 60.0)
+
+    def _fling_step(self, dt):
+        if self._touch is not None or self._max_scroll() <= 0.0:
+            self._stop_fling()
+            return False
+        self._vel *= math.exp(-5.5 * dt)
+        if abs(self._vel) < dp(24):
+            self._stop_fling()
+            return False
+        new_scroll = self._scroll + self._vel * dt
+        clamped = max(0.0, min(self._max_scroll(), new_scroll))
+        if abs(clamped - new_scroll) > 0.01:
+            self.set_scroll(clamped)
+            self._stop_fling()
+            return False
+        self.set_scroll(clamped)
+        return True
 
     def _on_box_width(self, *_args):
         self._sync_layout()
@@ -746,10 +930,13 @@ class ChipRow(Widget):
             return True
         if not self.collide_point(*touch.pos):
             return False
+        self._stop_fling()
         self._touch = touch
         self._drag = False
         self._start_scroll = self._scroll
         self._start_pos = touch.x
+        self._last_t = time.monotonic()
+        self._last_scroll = self._scroll
         super().on_touch_down(touch)
         touch.grab(self)
         return True
@@ -764,17 +951,29 @@ class ChipRow(Widget):
             self._drag = True
         if self._drag:
             self.set_scroll(self._start_scroll - dx)
+            now = time.monotonic()
+            dt = now - self._last_t
+            if dt > 0:
+                inst = (self._scroll - self._last_scroll) / dt
+                self._vel = self._vel * 0.35 + inst * 0.65
+                self._last_t = now
+                self._last_scroll = self._scroll
             return True
         return super().on_touch_move(touch)
 
     def on_touch_up(self, touch):
         dragged = False
+        fling_vel = 0.0
         if self._touch is touch:
             self._touch = None
             dragged = self._drag
             self._drag = False
+            if dragged and (time.monotonic() - self._last_t) < 0.14:
+                fling_vel = self._vel
             touch.ungrab(self)
         res = super().on_touch_up(touch)
+        if fling_vel and abs(fling_vel) > dp(90):
+            self._start_fling(fling_vel)
         return True if dragged else res
 
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 
+from kivy.animation import Animation
 from kivy.app import App
 from kivy.clock import Clock
 from kivy.core.window import Window
@@ -46,6 +47,7 @@ class KabinApp(App):
         self._modals: list = []
         self._toast = None
         self._toast_event = None
+        self._toast_entering = False
         self._resize_event = None
         self._wide = window_is_wide()
 
@@ -65,6 +67,8 @@ class KabinApp(App):
                 pass
         self.screen = screen
         self.screen_holder.add_widget(screen)
+        screen.opacity = 0.0
+        Animation(opacity=1.0, d=0.22, t="out_quad").start(screen)
 
     def _clear_modals(self):
         for modal in list(self._modals):
@@ -160,10 +164,16 @@ class KabinApp(App):
         modal.size = self.modal_layer.size
         self._modals.append(modal)
         self.modal_layer.add_widget(modal)
+        modal.opacity = 0.0
+        Animation(opacity=1.0, d=0.2, t="out_quad").start(modal)
 
     def close_modal(self, modal):
         if modal in self._modals:
             self._modals.remove(modal)
+        try:
+            Animation.cancel_all(modal)
+        except Exception:
+            pass
         try:
             self.modal_layer.remove_widget(modal)
         except Exception:
@@ -172,11 +182,16 @@ class KabinApp(App):
     # ------------------------------------------------------------------ уведомления
     def toast(self, message: str, kind: str = "info", duration: float = 4.4):
         if self._toast is not None:
+            old = self._toast
+            self._toast = None
             try:
-                self.toast_layer.remove_widget(self._toast)
+                Animation.cancel_all(old)
             except Exception:
                 pass
-            self._toast = None
+            try:
+                self.toast_layer.remove_widget(old)
+            except Exception:
+                pass
         if self._toast_event is not None:
             try:
                 self._toast_event.cancel()
@@ -187,6 +202,20 @@ class KabinApp(App):
         self._toast = widget
         self.toast_layer.add_widget(widget)
         self._place_toast()
+        target_y = widget.y
+        widget.y = target_y - dp(38)
+        widget.opacity = 0.0
+        self._toast_entering = True
+
+        def _entered(*_a, w=widget):
+            if self._toast is w:
+                self._toast_entering = False
+                w.opacity = 1.0
+                w.y = self.root_box.y + dp(16)
+
+        anim = Animation(y=target_y, opacity=1.0, d=0.24, t="out_cubic")
+        anim.bind(on_complete=_entered)
+        anim.start(widget)
         self._toast_event = Clock.schedule_once(lambda _dt: self._hide_toast(), float(duration))
 
     def _place_toast(self, *_args):
@@ -196,16 +225,31 @@ class KabinApp(App):
         w = max(dp(150), min(self.root_box.width - dp(24), dp(520)))
         toast.width = w
         toast.x = self.root_box.x + (self.root_box.width - w) / 2.0
-        toast.y = self.root_box.y + dp(16)
+        if not self._toast_entering:
+            toast.y = self.root_box.y + dp(16)
+
+    def _remove_toast_widget(self, widget):
+        if self._toast is widget:
+            return
+        try:
+            self.toast_layer.remove_widget(widget)
+        except Exception:
+            pass
 
     def _hide_toast(self, *_args):
-        if self._toast is not None:
-            try:
-                self.toast_layer.remove_widget(self._toast)
-            except Exception:
-                pass
-            self._toast = None
         self._toast_event = None
+        widget = self._toast
+        self._toast = None
+        self._toast_entering = False
+        if widget is None:
+            return
+        try:
+            Animation.cancel_all(widget)
+        except Exception:
+            pass
+        anim = Animation(y=widget.y - dp(38), opacity=0.0, d=0.18, t="in_quad")
+        anim.bind(on_complete=lambda *_a, w=widget: self._remove_toast_widget(w))
+        anim.start(widget)
 
     # ------------------------------------------------------------------ размеры и клавиши
     def _on_root_size(self, *_args):

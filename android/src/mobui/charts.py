@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from kivy.animation import Animation
 from kivy.clock import Clock
 from kivy.graphics import Color, Ellipse, Line, Mesh, Rectangle
 from kivy.metrics import dp
@@ -38,6 +39,8 @@ class ChartWidget(Widget):
         super().__init__(**kw)
         self.history = [dict(row) for row in history]
         self.metric = metric if metric in CHART_INFO else "gdp"
+        self.opacity = 0.0
+        self._faded_in = False
         self.bind(pos=self._redraw, size=self._redraw)
         Clock.schedule_once(self._redraw, 0)
 
@@ -46,6 +49,9 @@ class ChartWidget(Widget):
         w, h = self.size
         if w < dp(120) or h < dp(80):
             return
+        if not self._faded_in:
+            self._faded_in = True
+            Animation(opacity=1.0, d=0.34, t="out_quad").start(self)
         ox, oy = self.x, self.y
         _, unit, color, digits = CHART_INFO[self.metric]
         values = [float(row.get(self.metric, 0.0)) for row in self.history]

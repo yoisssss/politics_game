@@ -509,7 +509,8 @@ def _economy_indices(screen) -> None:
         top.add_widget(LineLabel(ru_number(val, 1), size=11.5, bold=True, color=color,
                                  size_hint_x=None, width=dp(46), align="right"))
         cell.add_widget(top)
-        cell.add_widget(Bar(value=val, color=color, bg=COLORS["panel2"], thickness=5))
+        cell.add_widget(Bar(value=val, color=color, bg=COLORS["panel2"], thickness=5,
+                            animate=True))
         if abs(delta) < 0.05:
             delta_text = "без изменений"
             dcolor = COLORS["dim"]

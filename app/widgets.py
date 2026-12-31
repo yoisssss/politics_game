@@ -6,6 +6,7 @@ import tkinter as tk
 from tkinter import ttk
 from typing import Callable
 
+from .anim import blend_hex, replace_tween
 from .theme import COLORS, f
 
 BUTTON_STYLES = {
@@ -41,19 +42,54 @@ class Btn(tk.Button):
             font=f(size, "bold" if bold else "normal"), takefocus=0, **kwargs,
         )
         self._enabled = True
+        self._bg_tween = None
         self.bind("<Enter>", self._on_enter)
         self.bind("<Leave>", self._on_leave)
 
+    def _cancel_bg_tween(self):
+        if self._bg_tween is not None:
+            try:
+                self._bg_tween.cancel()
+            except Exception:
+                pass
+            self._bg_tween = None
+
+    def _animate_bg(self, target_hex: str):
+        if self._bg_tween is not None:
+            try:
+                self._bg_tween.cancel()
+            except Exception:
+                pass
+        try:
+            start_hex = self.cget("bg")
+        except Exception:
+            start_hex = target_hex
+        if start_hex == target_hex:
+            try:
+                self.configure(bg=target_hex)
+            except Exception:
+                pass
+            return
+
+        def frame(t: float):
+            try:
+                self.configure(bg=blend_hex(start_hex, target_hex, t))
+            except Exception:
+                pass
+
+        self._bg_tween = replace_tween(self, "_bg_tween", self, 130, frame)
+
     def _on_enter(self, _event=None):
         if self._enabled:
-            self.configure(bg=self._style["hover"])
+            self._animate_bg(self._style["hover"])
 
     def _on_leave(self, _event=None):
         if self._enabled:
-            self.configure(bg=self._style["bg"])
+            self._animate_bg(self._style["bg"])
 
     def set_enabled(self, enabled: bool, text: str | None = None):
         self._enabled = bool(enabled)
+        self._cancel_bg_tween()
         if text is not None:
             self.configure(text=text)
         if enabled:
@@ -67,6 +103,7 @@ class Btn(tk.Button):
             self.kind = kind
             self._style = BUTTON_STYLES[kind]
         self._enabled = True
+        self._cancel_bg_tween()
         self.configure(text=text, state="normal", bg=self._style["bg"], fg=self._style["fg"], cursor="hand2")
 
 
@@ -114,26 +151,51 @@ class Bar(tk.Canvas):
 
     def __init__(self, parent, width: int = 220, height: int = 8, value: float = 0.0,
                  color: str = COLORS["accent"], bg: str = COLORS["panel"],
-                 track: str = "#0a1424", **kwargs):
+                 track: str = "#0a1424", animate_in: bool = False, **kwargs):
         super().__init__(parent, width=width, height=height, bg=bg, highlightthickness=0, bd=0, **kwargs)
-        self._value = value
+        self._value = max(0.0, min(100.0, float(value)))
+        self._shown = 0.0 if animate_in else self._value
         self._color = color
         self._track = track
         self._height = height
+        self._anim_tween = None
         self.bind("<Configure>", lambda _e=None: self._draw())
+        if animate_in and self._value > 0.0:
+            self.after(30, lambda: self.set(self._value, animate=True))
 
-    def set(self, value: float, color: str | None = None):
-        self._value = max(0.0, min(100.0, float(value)))
+    def set(self, value: float, color: str | None = None, animate: bool = True):
+        target = max(0.0, min(100.0, float(value)))
+        self._value = target
         if color:
             self._color = color
-        self._draw()
+        if self._anim_tween is not None:
+            try:
+                self._anim_tween.cancel()
+            except Exception:
+                pass
+            self._anim_tween = None
+        start = self._shown
+        if not animate or abs(target - start) < 0.05:
+            self._shown = target
+            self._draw()
+            return
+
+        def frame(t: float):
+            self._shown = start + (target - start) * t
+            try:
+                if self.winfo_exists():
+                    self._draw()
+            except Exception:
+                pass
+
+        self._anim_tween = replace_tween(self, "_anim_tween", self, 340, frame)
 
     def _draw(self):
         self.delete("all")
         w = max(self.winfo_width(), int(self["width"]))
         h = self._height
         self.create_rectangle(0, 0, w, h, fill=self._track, outline="")
-        fill_w = int(w * self._value / 100.0)
+        fill_w = int(w * self._shown / 100.0)
         if fill_w > 0:
             self.create_rectangle(0, 0, max(fill_w, 3), h, fill=self._color, outline="")
 

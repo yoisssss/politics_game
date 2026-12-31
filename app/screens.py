@@ -7,6 +7,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import messagebox, ttk
 
+from .anim import blend_hex, replace_tween
 from .countries import COUNTRIES, DIFFICULTY_COLORS, get_country
 from .decrees import COMMON_DECREES, COUNTRY_DECREES
 from .dialogs import RulesDialog, ask_confirm
@@ -105,6 +106,8 @@ class App(tk.Tk):
         self.screen: tk.Widget | None = None
         self._toast_label: tk.Label | None = None
         self._toast_after: str | None = None
+        self._toast_tween = None
+        self._toast_dying: tk.Label | None = None
         self.bind_all("<MouseWheel>", self._on_mousewheel, add="+")
         self.bind_all("<Button-4>", lambda e: self._on_mousewheel(e, direction=1), add="+")
         self.bind_all("<Button-5>", lambda e: self._on_mousewheel(e, direction=-1), add="+")
@@ -225,27 +228,90 @@ class App(tk.Tk):
                 self.after_cancel(self._toast_after)
             except (ValueError, tk.TclError):
                 pass
-        if self._toast_label is not None:
+            self._toast_after = None
+        if self._toast_tween is not None:
             try:
-                self._toast_label.destroy()
+                self._toast_tween.cancel()
+            except Exception:
+                pass
+            self._toast_tween = None
+        if self._toast_dying is not None:
+            try:
+                self._toast_dying.destroy()
             except tk.TclError:
                 pass
-        lbl = tk.Label(self, text=message, bg=bg, fg=fg, font=("Segoe UI", 10, "bold"),
-                       padx=18, pady=10, wraplength=min(760, self.winfo_width() - 120),
-                       justify="center", relief="flat")
-        lbl.place(relx=0.5, rely=0.975, anchor="s")
-        lbl.lift()
-        self._toast_label = lbl
-        self._toast_after = self.after(duration, self._hide_toast)
-
-    def _hide_toast(self):
+            self._toast_dying = None
         if self._toast_label is not None:
             try:
                 self._toast_label.destroy()
             except tk.TclError:
                 pass
             self._toast_label = None
+        start_bg = blend_hex(bg, COLORS["bg"], 0.55)
+        start_fg = blend_hex(fg, COLORS["bg"], 0.35)
+        lbl = tk.Label(self, text=message, bg=start_bg, fg=start_fg, font=("Segoe UI", 10, "bold"),
+                       padx=18, pady=10, wraplength=min(760, self.winfo_width() - 120),
+                       justify="center", relief="flat")
+        lbl.place(relx=0.5, rely=1.06, anchor="s")
+        lbl.lift()
+        self._toast_label = lbl
+
+        def frame(t: float, w=lbl, c_bg=start_bg, c_fg=start_fg, t_bg=bg, t_fg=fg):
+            try:
+                if not w.winfo_exists():
+                    return
+                w.place_configure(rely=1.06 + (0.975 - 1.06) * t)
+                w.configure(bg=blend_hex(c_bg, t_bg, t), fg=blend_hex(c_fg, t_fg, t))
+            except tk.TclError:
+                pass
+
+        self._toast_tween = replace_tween(self, "_toast_tween", self, 240, frame)
+        self._toast_after = self.after(duration, self._hide_toast)
+
+    def _hide_toast(self):
         self._toast_after = None
+        lbl = self._toast_label
+        self._toast_label = None
+        if lbl is None:
+            return
+        if self._toast_tween is not None:
+            try:
+                self._toast_tween.cancel()
+            except Exception:
+                pass
+            self._toast_tween = None
+        try:
+            cur_bg = lbl.cget("bg")
+            cur_fg = lbl.cget("fg")
+            info = lbl.place_info()
+            rely0 = float(info.get("rely", 0.975))
+        except (tk.TclError, ValueError):
+            try:
+                lbl.destroy()
+            except tk.TclError:
+                pass
+            return
+        self._toast_dying = lbl
+
+        def frame(t: float, w=lbl, c_bg=cur_bg, c_fg=cur_fg, r0=rely0):
+            try:
+                if not w.winfo_exists():
+                    return
+                w.place_configure(rely=r0 + (1.06 - r0) * t)
+                w.configure(bg=blend_hex(c_bg, COLORS["bg"], t),
+                            fg=blend_hex(c_fg, COLORS["bg"], t))
+            except tk.TclError:
+                pass
+
+        def done(w=lbl):
+            try:
+                w.destroy()
+            except tk.TclError:
+                pass
+            if self._toast_dying is w:
+                self._toast_dying = None
+
+        self._toast_tween = replace_tween(self, "_toast_tween", self, 160, frame, on_done=done)
 
     def _on_close(self):
         self.destroy()

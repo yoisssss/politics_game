@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from kivy.animation import Animation
+from kivy.clock import Clock
 from kivy.graphics import (
     Color, Ellipse, InstructionGroup, Line, Mesh, Rectangle, StencilPop,
     StencilPush, StencilUnUse, StencilUse, Triangle,
@@ -83,6 +85,13 @@ class MapView(Widget):
             self._clip_unrect = Rectangle(pos=self.pos, size=self.size)
             StencilPop()
         self.bind(pos=self._sync_clip, size=self._sync_clip)
+        self.opacity = 0.0
+
+        def _fade_in(_dt):
+            if self.parent is not None:
+                Animation(opacity=1.0, d=0.3, t="out_quad").start(self)
+
+        Clock.schedule_once(_fade_in, 0)
 
     def _sync_clip(self, *_args):
         self._clip_rect.pos = self.pos
@@ -434,7 +443,8 @@ def _war_panel(screen, war: dict) -> None:
     sup_head.add_widget(LineLabel(f"{ru_number(support, 0)}%", size=8.5, bold=True, color=sup_color,
                                   size_hint_x=None, width=dp(42), align="right"))
     panel.add_widget(sup_head)
-    panel.add_widget(Bar(value=support, color=sup_color, bg=COLORS["panel2"], thickness=6))
+    panel.add_widget(Bar(value=support, color=sup_color, bg=COLORS["panel2"], thickness=6,
+                         animate=True))
 
     if ours == 0:
         warn_text = (f"На фронте нет ваших дивизий. В резерве {st.army_reserve} — "
@@ -480,7 +490,8 @@ def _sector_card(screen, war: dict, idx: int, sec: dict) -> Panel:
     top.add_widget(LineLabel(f"{ru_number(control, 0)}%", size=10.5, bold=True, color=color,
                              size_hint_x=None, width=dp(44), align="right"))
     panel.add_widget(top)
-    panel.add_widget(Bar(value=control, color=color, bg=COLORS["panel2"], thickness=6))
+    panel.add_widget(Bar(value=control, color=color, bg=COLORS["panel2"], thickness=6,
+                         animate=True))
 
     counts = hbox(spacing=4)
     counts.add_widget(LineLabel(f"Наши: {int(sec.get('player', 0))}", size=9.3, bold=True,
