@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 from kivy.animation import Animation
 from kivy.clock import Clock
 from kivy.graphics import (
@@ -71,7 +73,10 @@ class MapView(Widget):
         kw.setdefault("height", dp(260))
         super().__init__(**kw)
         self.screen = screen
-        self._tap_pos = None
+        self._touches: dict[int, tuple[float, float]] = {}
+        self._touch_objs: dict[int, object] = {}
+        self._tap_start = None
+        self._gesture_moved = False
         self._sectors: list[tuple[float, float]] = []
         self._mode = "world"
         self._layer = InstructionGroup()
@@ -101,6 +106,19 @@ class MapView(Widget):
         self._redraw()
 
     # ------------------------------------------------------------------ отрисовка
+    def _base_view(self, st, war, w, h):
+        if war is not None:
+            controls = [float(sec["control"]) for sec in war["sectors"]]
+            return geo.make_focus_view(st.country_id, war["enemy_id"], controls, w, h)
+        return geo.make_world_view(w, h)
+
+    def _current_base(self):
+        w, h = max(self.size[0], dp(40)), max(self.size[1], dp(40))
+        st = self.screen.state
+        war = (st.war_by_id(self.screen.selected_war_id)
+               if self.screen.selected_war_id is not None else None)
+        return self._base_view(st, war, w, h)
+
     def _redraw(self, *_args):
         w, h = self.size
         if w < dp(40) or h < dp(40):
@@ -109,13 +127,20 @@ class MapView(Widget):
         st = self.screen.state
         war = (st.war_by_id(self.screen.selected_war_id)
                if self.screen.selected_war_id is not None else None)
+        mode = "focus" if war is not None else "world"
+        if getattr(self.screen, "map_mode", None) != mode:
+            self.screen.map_mode = mode
+            self.screen.map_zoom = 1.0
+            self.screen.map_center = None
+        base = self._base_view(st, war, w, h)
+        view = geo.map_view(base, self.screen.map_zoom, self.screen.map_center)
         if war is not None:
             self._mode = "focus"
-            self._draw_focus(st, war, w, h)
+            self._draw_focus(st, war, w, h, view)
         else:
             self._mode = "world"
             self._sectors = []
-            self._draw_world(st, w, h)
+            self._draw_world(st, w, h, view)
 
     def _draw_bg(self, w, h):
         self._layer.add(Color(*rgba(MAP_BG)))
@@ -163,10 +188,9 @@ class MapView(Widget):
                 self._layer.add(Color(*rgba(outline)))
                 self._layer.add(Line(points=coords, width=1.0))
 
-    def _draw_world(self, st, w, h):
+    def _draw_world(self, st, w, h, view):
         ox, oy = self.x, self.y
         self._draw_bg(w, h)
-        view = geo.make_world_view(w, h)
         for lon in range(-150, 180, 30):
             gx, _ = geo.project(view, lon, 0)
             x = ox + gx
@@ -219,17 +243,19 @@ class MapView(Widget):
                                 color=COLORS["muted"], anchor="lm")
             lx += tw + dp(8)
 
-        draw_text(self._layer, "Коснитесь страны, чтобы открыть досье и объявить войну",
+        zoom_pct = int(round(float(self.screen.map_zoom) * 100))
+        draw_text(self._layer, f"{zoom_pct}%", ox + w - dp(9), oy + h - dp(15),
+                  size=8.0, bold=True, color=COLORS["muted"], anchor="rm")
+        draw_text(self._layer, "Коснитесь страны · Щипок — масштаб · Сдвиг — перетаскивание",
                   ox + dp(9), oy + dp(10), size=8.0, color=COLORS["muted"], anchor="lm")
 
-    def _draw_focus(self, st, war, w, h):
+    def _draw_focus(self, st, war, w, h, view):
         ox, oy = self.x, self.y
         self._draw_bg(w, h)
         player_id = st.country_id
         enemy_id = war["enemy_id"]
         enemy = get_country(enemy_id)
         controls = [float(sec["control"]) for sec in war["sectors"]]
-        view = geo.make_focus_view(player_id, enemy_id, controls, w, h)
 
         self._draw_polygons(view, st, None, only_visible=True)
 
@@ -323,31 +349,133 @@ class MapView(Widget):
         draw_text(self._layer, f"Средний контроль фронта: {ru_number(avg, 0)}%  ·  "
                                "в кружке контроль, под ним — наши / противник",
                   ox + dp(10), oy + h - dp(29), size=7.8, color=COLORS["muted"], anchor="lt")
-        draw_text(self._layer, "Коснитесь сектора, чтобы выбрать его карточку",
+        zoom_pct = int(round(float(self.screen.map_zoom) * 100))
+        draw_text(self._layer, f"{zoom_pct}%", ox + w - dp(9), oy + h - dp(9),
+                  size=8.0, bold=True, color=COLORS["muted"], anchor="rt")
+        draw_text(self._layer, "Коснитесь сектора · Щипок — масштаб · Сдвиг — перетаскивание",
                   ox + dp(9), oy + dp(9), size=8.0, color=COLORS["dim"], anchor="lm")
 
+    # ------------------------------------------------------------------ масштаб
+    def _sync_zoom_label(self):
+        label = getattr(self.screen, "_map_zoom_label", None)
+        if label is None:
+            return
+        try:
+            label.set_text(f"{int(round(float(self.screen.map_zoom) * 100))}%")
+        except Exception:
+            pass
+
+    def _set_camera(self, zoom, center):
+        self.screen.map_zoom = zoom
+        self.screen.map_center = center
+        self._redraw()
+        self._sync_zoom_label()
+
+    def zoom_by(self, factor: float):
+        if self.size[0] < dp(40) or self.size[1] < dp(40):
+            return
+        base = self._current_base()
+        _view, zoom, center = geo.zoom_camera(
+            base, self.screen.map_zoom, self.screen.map_center, factor, (0.5, 0.5))
+        if abs(zoom - self.screen.map_zoom) < 1e-9 and center == self.screen.map_center:
+            return
+        self._set_camera(zoom, center)
+
+    def reset_zoom(self):
+        self._set_camera(1.0, None)
+
     # ------------------------------------------------------------------ касания
+    def _mark_gesture(self, touch):
+        touch.ud["kabmin_map_gesture"] = self
+
     def on_touch_down(self, touch):
-        if self.collide_point(*touch.pos):
-            self._tap_pos = (touch.x, touch.y, touch.time_start)
+        if not self.collide_point(*touch.pos):
+            return False
+        touch.grab(self)
+        self._touches[touch.uid] = (touch.x, touch.y)
+        self._touch_objs[touch.uid] = touch
+        if len(self._touches) == 1:
+            self._tap_start = (touch.x, touch.y)
+            self._gesture_moved = False
+            if float(self.screen.map_zoom) > 1.001:
+                self._mark_gesture(touch)
+        else:
+            self._tap_start = None
+            self._gesture_moved = True
+            for obj in list(self._touch_objs.values()):
+                self._mark_gesture(obj)
+        return True
+
+    def on_touch_move(self, touch):
+        if touch.uid not in self._touches:
+            return False
+        old = self._touches[touch.uid]
+        new = (touch.x, touch.y)
+        w = max(float(self.size[0]), 1.0)
+        h = max(float(self.size[1]), 1.0)
+        if len(self._touches) >= 2:
+            self._gesture_moved = True
+            other_uid = next(uid for uid in self._touches if uid != touch.uid)
+            other = self._touches[other_uid]
+            old_dist = math.hypot(old[0] - other[0], old[1] - other[1])
+            new_dist = math.hypot(new[0] - other[0], new[1] - other[1])
+            old_mid = ((old[0] + other[0]) / 2.0, (old[1] + other[1]) / 2.0)
+            new_mid = ((new[0] + other[0]) / 2.0, (new[1] + other[1]) / 2.0)
+            ratio = new_dist / old_dist if old_dist > 1.0 else 1.0
+            anchor = ((old_mid[0] - self.x) / w, ((self.y + h) - old_mid[1]) / h)
+            base = self._current_base()
+            _view, zoom, center = geo.zoom_camera(
+                base, self.screen.map_zoom, self.screen.map_center, ratio, anchor)
+            dx = new_mid[0] - old_mid[0]
+            dy = -(new_mid[1] - old_mid[1])
+            _view, zoom, center = geo.pan_camera(base, zoom, center, dx, dy)
+            self._touches[touch.uid] = new
+            self._set_camera(zoom, center)
             return True
-        return False
+        self._touches[touch.uid] = new
+        if float(self.screen.map_zoom) > 1.001:
+            start = self._tap_start
+            if start is not None and not self._gesture_moved:
+                if math.hypot(touch.x - start[0], touch.y - start[1]) > dp(6):
+                    self._gesture_moved = True
+            if self._gesture_moved:
+                dx = touch.x - old[0]
+                dy = -(touch.y - old[1])
+                if dx or dy:
+                    base = self._current_base()
+                    _view, zoom, center = geo.pan_camera(
+                        base, self.screen.map_zoom, self.screen.map_center, dx, dy)
+                    self._set_camera(zoom, center)
+        else:
+            start = self._tap_start
+            if start is not None and not self._gesture_moved:
+                if math.hypot(touch.x - start[0], touch.y - start[1]) > dp(11):
+                    self._gesture_moved = True
+        return True
 
     def on_touch_up(self, touch):
-        rec = self._tap_pos
-        self._tap_pos = None
-        if rec is None or not self.collide_point(*touch.pos):
+        if touch.uid not in self._touches:
             return False
-        dx = touch.x - rec[0]
-        dy = touch.y - rec[1]
-        if (dx * dx + dy * dy) ** 0.5 > dp(11):
-            return False
-        self._handle_tap(touch.x, touch.y)
+        self._touches.pop(touch.uid, None)
+        self._touch_objs.pop(touch.uid, None)
+        try:
+            touch.ungrab(self)
+        except Exception:
+            pass
+        if self._touches:
+            self._tap_start = None
+            return True
+        rec = self._tap_start
+        self._tap_start = None
+        if rec is not None and not self._gesture_moved and self.collide_point(*touch.pos):
+            dx = touch.x - rec[0]
+            dy = touch.y - rec[1]
+            if math.hypot(dx, dy) <= dp(11):
+                self._handle_tap(touch.x, touch.y)
         return True
 
     def _handle_tap(self, tx, ty):
         screen = self.screen
-        st = screen.state
         w, h = self.size
         if self._mode == "focus":
             best = None
@@ -358,7 +486,8 @@ class MapView(Widget):
             if best is not None:
                 screen.select_sector(best[1])
             return
-        view = geo.make_world_view(w, h)
+        base = self._current_base()
+        view = geo.map_view(base, screen.map_zoom, screen.map_center)
         lon, lat = geo.unproject(view, tx - self.x, (self.y + h) - ty)
         cid = geo.find_playable_at(lon, lat)
         screen.select_map_country(cid)
@@ -375,6 +504,11 @@ def render_map(screen) -> None:
     war = st.war_by_id(screen.selected_war_id) if screen.selected_war_id is not None else None
     if war is not None:
         screen.map_selected_country = war["enemy_id"]
+    mode = "focus" if war is not None else "world"
+    if getattr(screen, "map_mode", None) != mode:
+        screen.map_mode = mode
+        screen.map_zoom = 1.0
+        screen.map_center = None
 
     sub_text = (f"Театр военных действий: {st.country['name']} — {get_country(war['enemy_id'])['name']}"
                 if war is not None else
@@ -397,9 +531,26 @@ def render_map(screen) -> None:
         box.add_widget(ChipRow(height=38, spacing=6, items=items))
 
     map_h = dp(272) if screen._wide else dp(250)
+    map_view = MapView(screen, height=map_h)
+    screen._map_view = map_view
+    zoom_row = hbox(spacing=5, height=dp(34))
+    zoom_row.add_widget(LineLabel("Масштаб карты", size=8.6, color=COLORS["muted"],
+                                  size_hint_x=1))
+    zoom_row.add_widget(Btn("−", on_press=lambda *_: map_view.zoom_by(1 / 1.4),
+                            kind="dark", size=11, bold=True, height=32, width=34))
+    zoom_lbl = LineLabel(f"{int(round(screen.map_zoom * 100))}%", size=9.5, bold=True,
+                         color=COLORS["accent"], size_hint_x=None, width=dp(50),
+                         align="center")
+    screen._map_zoom_label = zoom_lbl
+    zoom_row.add_widget(zoom_lbl)
+    zoom_row.add_widget(Btn("+", on_press=lambda *_: map_view.zoom_by(1.4),
+                            kind="dark", size=11, bold=True, height=32, width=34))
+    zoom_row.add_widget(Btn("Сброс", on_press=lambda *_: map_view.reset_zoom(),
+                            kind="dark", size=8.6, height=32, width=58))
+    box.add_widget(zoom_row)
     map_panel = Panel(bg=MAP_BG, border=COLORS["border"], radius=11,
                       padding=0, spacing=0)
-    map_panel.add_widget(MapView(screen, height=map_h))
+    map_panel.add_widget(map_view)
     box.add_widget(map_panel)
 
     if war is not None:

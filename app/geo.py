@@ -143,7 +143,7 @@ def make_world_view(width: float, height: float) -> dict:
     lat_span = WORLD_LAT_MAX - WORLD_LAT_MIN
     scale = min(width / lon_span, height / lat_span)
     return {"lon_c": WORLD_CENTER[0], "lat_c": WORLD_CENTER[1], "scale": scale,
-            "w": width, "h": height}
+            "w": width, "h": height, "bounds": "world"}
 
 
 def make_focus_view(player_id: str, enemy_id: str, controls: list[float],
@@ -168,7 +168,8 @@ def make_focus_view(player_id: str, enemy_id: str, controls: list[float],
     lon_c = max(-170.0, min(170.0, lon_c))
     lat_c = max(-42.0, min(72.0, lat_c))
     scale = min(width / lon_span, height / lat_span)
-    return {"lon_c": lon_c, "lat_c": lat_c, "scale": scale, "w": width, "h": height}
+    return {"lon_c": lon_c, "lat_c": lat_c, "scale": scale, "w": width, "h": height,
+            "bounds": "focus"}
 
 
 def project(view: dict, lon: float, lat: float) -> tuple[float, float]:
@@ -188,6 +189,66 @@ def view_bounds(view: dict) -> tuple[float, float, float, float]:
     lon0, lat1 = unproject(view, 0.0, 0.0)
     lon1, lat0 = unproject(view, view["w"], view["h"])
     return lon0, lat0, lon1, lat1
+
+
+# ---------------------------------------------------------------------- масштаб карты
+MAP_MIN_ZOOM = 1.0
+MAP_MAX_ZOOM = 8.0
+
+
+def map_view(base: dict, zoom: float = MAP_MIN_ZOOM,
+             center: tuple[float, float] | None = None) -> dict:
+    """Применяет к базовому виду масштаб и центр, не выпуская карту за края.
+
+    center — (долгота, широта) центра экрана; None — центр базового вида.
+    Камера всегда остаётся внутри базовой области: при масштабе 1 сдвиг невозможен.
+    """
+    z = clamp(float(zoom), MAP_MIN_ZOOM, MAP_MAX_ZOOM)
+    scale = base["scale"]
+    base_half_lon = base["w"] / (2.0 * scale)
+    base_half_lat = base["h"] / (2.0 * scale)
+    half_lon = base_half_lon / z
+    half_lat = base_half_lat / z
+    lon_c = base["lon_c"] if center is None else float(center[0])
+    lat_c = base["lat_c"] if center is None else float(center[1])
+
+    max_dx = max(0.0, base_half_lon - half_lon)
+    max_dy = max(0.0, base_half_lat - half_lat)
+    lon_c = clamp(lon_c, base["lon_c"] - max_dx, base["lon_c"] + max_dx)
+    lat_c = clamp(lat_c, base["lat_c"] - max_dy, base["lat_c"] + max_dy)
+
+    return {"lon_c": lon_c, "lat_c": lat_c, "scale": scale * z,
+            "w": base["w"], "h": base["h"], "zoom": z,
+            "bounds": base.get("bounds", "focus")}
+
+
+def zoom_camera(base: dict, zoom: float, center: tuple[float, float] | None,
+                factor: float, anchor: tuple[float, float] = (0.5, 0.5)) -> tuple[dict, float, tuple[float, float]]:
+    """Меняет масштаб вокруг точки anchor (доли ширины/высоты, Y сверху вниз)."""
+    z0 = clamp(float(zoom), MAP_MIN_ZOOM, MAP_MAX_ZOOM)
+    view0 = map_view(base, z0, center)
+    ax = clamp(float(anchor[0]), 0.0, 1.0)
+    ay = clamp(float(anchor[1]), 0.0, 1.0)
+    px, py = ax * base["w"], ay * base["h"]
+    lon_pt, lat_pt = unproject(view0, px, py)
+    z1 = clamp(z0 * float(factor), MAP_MIN_ZOOM, MAP_MAX_ZOOM)
+    scale1 = base["scale"] * z1
+    lon_c = lon_pt - (px - base["w"] / 2.0) / scale1
+    lat_c = lat_pt + (py - base["h"] / 2.0) / scale1
+    view1 = map_view(base, z1, (lon_c, lat_c))
+    return view1, z1, (view1["lon_c"], view1["lat_c"])
+
+
+def pan_camera(base: dict, zoom: float, center: tuple[float, float] | None,
+               dx: float, dy: float) -> tuple[dict, float, tuple[float, float]]:
+    """Сдвигает карту: dx вправо и dy вниз — в пикселях экрана (Y сверху вниз)."""
+    z = clamp(float(zoom), MAP_MIN_ZOOM, MAP_MAX_ZOOM)
+    view0 = map_view(base, z, center)
+    scale = view0["scale"]
+    lon_c = view0["lon_c"] - float(dx) / scale
+    lat_c = view0["lat_c"] + float(dy) / scale
+    view1 = map_view(base, z, (lon_c, lat_c))
+    return view1, z, (view1["lon_c"], view1["lat_c"])
 
 
 # ---------------------------------------------------------------------- фронты

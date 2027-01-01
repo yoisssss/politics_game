@@ -82,7 +82,9 @@ def _draw_world(canvas: tk.Canvas, screen) -> None:
     st = screen.state
     w = max(canvas.winfo_width(), 200)
     h = max(canvas.winfo_height(), 120)
-    view = geo.make_world_view(w, h)
+    base = geo.make_world_view(w, h)
+    view = geo.map_view(base, screen.map_zoom, screen.map_center)
+    screen.map_sector_points = []
     canvas.delete("all")
     canvas.create_rectangle(0, 0, w, h, fill="#07131f", outline="")
     for lon in range(-150, 180, 30):
@@ -110,7 +112,8 @@ def _draw_world(canvas: tk.Canvas, screen) -> None:
         canvas.create_text(x, y, text=SHORT_NAMES[cid], fill=color, font=f(8, "bold"))
     _legend(canvas, w)
     canvas.create_text(10, h - 8, anchor="sw",
-                       text="Кликните по стране, чтобы открыть досье и объявить войну",
+                       text="Кликните по стране, чтобы открыть досье  ·  колесо — масштаб  ·  "
+                            "перетаскивание — сдвиг",
                        fill=COLORS["muted"], font=f(8))
 
 
@@ -122,7 +125,8 @@ def _draw_focus(canvas: tk.Canvas, screen, war: dict) -> None:
     w = max(canvas.winfo_width(), 200)
     h = max(canvas.winfo_height(), 120)
     controls = [float(sec["control"]) for sec in war["sectors"]]
-    view = geo.make_focus_view(player_id, enemy_id, controls, w, h)
+    base = geo.make_focus_view(player_id, enemy_id, controls, w, h)
+    view = geo.map_view(base, screen.map_zoom, screen.map_center)
     canvas.delete("all")
     canvas.create_rectangle(0, 0, w, h, fill="#07131f", outline="")
     _draw_polygons(canvas, view, st, None, only_visible=True)
@@ -162,6 +166,7 @@ def _draw_focus(canvas: tk.Canvas, screen, war: dict) -> None:
         canvas.create_line(a[0], a[1], b[0], b[1], fill=color, width=5, capstyle="round")
 
     points = pts[1:4]
+    screen.map_sector_points = list(points)
     # Направление «к противнику» на экране: ось lon/lat проецируется с инверсией Y.
     axis = (geom["axis"][0], -geom["axis"][1])
     axis_len = (axis[0] ** 2 + axis[1] ** 2) ** 0.5 or 1.0
@@ -182,7 +187,6 @@ def _draw_focus(canvas: tk.Canvas, screen, war: dict) -> None:
                            font=f(9, "bold"), tags=(tag,))
         canvas.create_text(x, y + r + 9, text=f"{int(sec['player'])} / {int(sec['enemy'])}",
                            fill=COLORS["text"], font=f(8, "bold"), tags=(tag,))
-        canvas.tag_bind(tag, "<Button-1>", lambda _e, idx=i: screen.select_sector(idx))
         if sec.get("order") == "attack":
             tip_x = x + axis[0] * (r + 20)
             tip_y = y + axis[1] * (r + 20)
@@ -205,7 +209,7 @@ def _draw_focus(canvas: tk.Canvas, screen, war: dict) -> None:
                             "в кружке контроль, под ним — наши / противник",
                        fill=COLORS["muted"], font=f(8))
     canvas.create_text(w - 12, h - 8, anchor="se",
-                       text="Клик по сектору — выбрать его карточку",
+                       text="Клик по сектору — выбрать карточку  ·  колесо — масштаб  ·  сдвиг — перетаскивание",
                        fill=COLORS["dim"], font=f(8))
 
 
@@ -217,21 +221,168 @@ def _redraw_map(screen, canvas: tk.Canvas) -> None:
         return
     st = screen.state
     war = st.war_by_id(screen.selected_war_id) if screen.selected_war_id is not None else None
+    mode = "focus" if war is not None else "world"
+    if getattr(screen, "map_mode", None) != mode:
+        screen.map_mode = mode
+        screen.map_zoom = 1.0
+        screen.map_center = None
     if war is not None:
         _draw_focus(canvas, screen, war)
     else:
         _draw_world(canvas, screen)
+    _update_zoom_label(screen)
 
 
-def _on_world_click(screen, canvas: tk.Canvas, event) -> None:
+def _update_zoom_label(screen) -> None:
+    label = getattr(screen, "map_zoom_label", None)
+    if label is None:
+        return
+    try:
+        if label.winfo_exists():
+            label.configure(text=f"{int(round(float(screen.map_zoom) * 100))}%")
+    except tk.TclError:
+        pass
+
+
+def _map_base(screen, canvas: tk.Canvas):
+    w = max(canvas.winfo_width(), 10)
+    h = max(canvas.winfo_height(), 10)
+    st = screen.state
+    war = st.war_by_id(screen.selected_war_id) if screen.selected_war_id is not None else None
+    if war is not None:
+        controls = [float(sec["control"]) for sec in war["sectors"]]
+        return geo.make_focus_view(st.country_id, war["enemy_id"], controls, w, h), war
+    return geo.make_world_view(w, h), None
+
+
+def _zoom_map_at(screen, canvas: tk.Canvas, factor: float, anchor: tuple[float, float]) -> None:
+    try:
+        if canvas is None or not canvas.winfo_exists():
+            return
+    except tk.TclError:
+        return
+    base, _war = _map_base(screen, canvas)
+    _view, zoom, center = geo.zoom_camera(
+        base, screen.map_zoom, screen.map_center, factor, anchor)
+    if abs(zoom - screen.map_zoom) < 1e-9 and center == screen.map_center:
+        return
+    screen.map_zoom = zoom
+    screen.map_center = center
+    _redraw_map(screen, canvas)
+
+
+def _zoom_map_by(screen, factor: float) -> None:
+    _zoom_map_at(screen, screen.map_canvas, factor, (0.5, 0.5))
+
+
+def _reset_map_zoom(screen) -> None:
+    canvas = screen.map_canvas
+    try:
+        if canvas is None or not canvas.winfo_exists():
+            return
+    except tk.TclError:
+        return
+    screen.map_zoom = 1.0
+    screen.map_center = None
+    _redraw_map(screen, canvas)
+
+
+def _on_map_wheel(screen, canvas: tk.Canvas, event, direction: int | None = None) -> str:
+    try:
+        if not canvas.winfo_exists():
+            return "break"
+    except tk.TclError:
+        return "break"
+    delta = getattr(event, "delta", 0)
+    if direction is not None:
+        steps = float(direction)
+    elif delta:
+        steps = float(delta) / 120.0
+        if abs(steps) < 0.08:
+            steps = 0.08 if steps > 0 else -0.08
+    else:
+        return "break"
+    w = max(canvas.winfo_width(), 10)
+    h = max(canvas.winfo_height(), 10)
+    anchor = (max(0.0, min(1.0, event.x / w)), max(0.0, min(1.0, event.y / h)))
+    _zoom_map_at(screen, canvas, 1.2 ** steps, anchor)
+    return "break"
+
+
+def _on_map_press(screen, canvas: tk.Canvas, event) -> None:
+    screen._map_drag_start = (event.x, event.y)
+    screen._map_drag_last = (event.x, event.y)
+    screen._map_dragged = False
+
+
+def _schedule_map_redraw(screen, canvas: tk.Canvas) -> None:
+    if getattr(screen, "_map_redraw_job", None) is not None:
+        return
+
+    def _run():
+        screen._map_redraw_job = None
+        _redraw_map(screen, canvas)
+
+    try:
+        screen._map_redraw_job = canvas.after(16, _run)
+    except tk.TclError:
+        screen._map_redraw_job = None
+
+
+def _on_map_motion(screen, canvas: tk.Canvas, event) -> None:
+    start = getattr(screen, "_map_drag_start", None)
+    if start is None:
+        return
+    if not getattr(screen, "_map_dragged", False):
+        if abs(event.x - start[0]) + abs(event.y - start[1]) <= 4:
+            return
+        screen._map_dragged = True
+    last = screen._map_drag_last
+    dx = event.x - last[0]
+    dy = event.y - last[1]
+    screen._map_drag_last = (event.x, event.y)
+    if dx == 0 and dy == 0:
+        return
+    base, _war = _map_base(screen, canvas)
+    _view, zoom, center = geo.pan_camera(
+        base, screen.map_zoom, screen.map_center, dx, dy)
+    if center == screen.map_center:
+        return
+    screen.map_zoom = zoom
+    screen.map_center = center
+    _schedule_map_redraw(screen, canvas)
+
+
+def _on_map_release(screen, canvas: tk.Canvas, event) -> None:
+    start = getattr(screen, "_map_drag_start", None)
+    dragged = bool(getattr(screen, "_map_dragged", False))
+    screen._map_drag_start = None
+    screen._map_drag_last = None
+    screen._map_dragged = False
+    if dragged:
+        _redraw_map(screen, canvas)
+    elif start is not None:
+        _on_map_click(screen, canvas, event)
+
+
+def _on_map_click(screen, canvas: tk.Canvas, event) -> None:
     if event is None:
         return
     st = screen.state
-    if st.war_by_id(screen.selected_war_id) is not None:
+    war = st.war_by_id(screen.selected_war_id) if screen.selected_war_id is not None else None
+    if war is not None:
+        best = None
+        for idx, (sx, sy) in enumerate(getattr(screen, "map_sector_points", [])):
+            d = ((event.x - sx) ** 2 + (event.y - sy) ** 2) ** 0.5
+            if d <= 30 and (best is None or d < best[0]):
+                best = (d, idx)
+        if best is not None:
+            screen.select_sector(best[1])
         return
     w = max(canvas.winfo_width(), 10)
     h = max(canvas.winfo_height(), 10)
-    view = geo.make_world_view(w, h)
+    base = geo.make_world_view(w, h)
+    view = geo.map_view(base, screen.map_zoom, screen.map_center)
     lon, lat = geo.unproject(view, event.x, event.y)
     cid = geo.find_playable_at(lon, lat)
     screen.select_map_country(cid)
@@ -253,6 +404,11 @@ def render_map(screen) -> None:
     war = st.war_by_id(screen.selected_war_id) if screen.selected_war_id is not None else None
     if war is not None:
         screen.map_selected_country = war["enemy_id"]
+    mode = "focus" if war is not None else "world"
+    if getattr(screen, "map_mode", None) != mode:
+        screen.map_mode = mode
+        screen.map_zoom = 1.0
+        screen.map_center = None
 
     head = tk.Frame(content, bg=COLORS["bg"])
     head.pack(fill="x", pady=(0, 8))
@@ -263,6 +419,20 @@ def render_map(screen) -> None:
                 f"Активных войн: {len(st.wars)}  ·  выберите страну на карте или откройте фронт")
     tk.Label(head, text=sub_text, bg=COLORS["bg"], fg=COLORS["muted"],
              font=f(8)).pack(side="left", padx=(10, 0), pady=(6, 0))
+
+    zoom_box = tk.Frame(head, bg=COLORS["bg"])
+    zoom_box.pack(side="right")
+    Btn(zoom_box, "−", lambda: _zoom_map_by(screen, 1.0 / 1.25), kind="dark", size=9,
+        bold=True, padx=8, pady=4).pack(side="left", padx=1)
+    zoom_label = tk.Label(zoom_box, text=f"{int(round(screen.map_zoom * 100))}%",
+                          bg=COLORS["bg"], fg=COLORS["accent"], font=f(9, "bold"),
+                          width=5)
+    zoom_label.pack(side="left", padx=2)
+    screen.map_zoom_label = zoom_label
+    Btn(zoom_box, "+", lambda: _zoom_map_by(screen, 1.25), kind="dark", size=9,
+        bold=True, padx=8, pady=4).pack(side="left", padx=1)
+    Btn(zoom_box, "Сброс", _reset_map_zoom, kind="dark", size=8,
+        padx=8, pady=4).pack(side="left", padx=(4, 0))
 
     if st.wars:
         row = tk.Frame(content, bg=COLORS["bg"])
@@ -290,7 +460,15 @@ def render_map(screen) -> None:
     canvas = tk.Canvas(map_panel, height=MAP_HEIGHT, bg="#07131f", highlightthickness=0, bd=0)
     canvas.pack(fill="x", expand=True)
     screen.map_canvas = canvas
-    canvas.bind("<Button-1>", lambda e=None: _on_world_click(screen, canvas, e))
+    screen._map_drag_start = None
+    screen._map_drag_last = None
+    screen._map_dragged = False
+    canvas.bind("<ButtonPress-1>", lambda e: _on_map_press(screen, canvas, e))
+    canvas.bind("<B1-Motion>", lambda e: _on_map_motion(screen, canvas, e))
+    canvas.bind("<ButtonRelease-1>", lambda e: _on_map_release(screen, canvas, e))
+    canvas.bind("<MouseWheel>", lambda e: _on_map_wheel(screen, canvas, e))
+    canvas.bind("<Button-4>", lambda e: _on_map_wheel(screen, canvas, e, 1))
+    canvas.bind("<Button-5>", lambda e: _on_map_wheel(screen, canvas, e, -1))
     canvas.bind("<Configure>", lambda e=None: _redraw_map(screen, canvas))
     canvas.after(40, lambda: _redraw_map(screen, canvas))
 

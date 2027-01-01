@@ -776,6 +776,8 @@ class VScroll(Widget):
     def on_touch_move(self, touch):
         if self._touch is not touch:
             return super().on_touch_move(touch)
+        if touch.ud.get("kabmin_map_gesture") is not None:
+            return True
         if _grabbed_slider(touch):
             return super().on_touch_move(touch)
         dy = touch.y - self._start_pos
@@ -797,8 +799,13 @@ class VScroll(Widget):
     def on_touch_up(self, touch):
         dragged = False
         fling_vel = 0.0
+        map_gesture = touch.ud.get("kabmin_map_gesture") is not None
         if self._touch is touch:
             self._touch = None
+            if map_gesture:
+                self._drag = False
+                touch.ungrab(self)
+                return super().on_touch_up(touch)
             dragged = self._drag
             self._drag = False
             if dragged and (time.monotonic() - self._last_t) < 0.14:

@@ -58,6 +58,15 @@ class GameScreen(tk.Frame):
         self.map_selected_country = None
         self.selected_sector = 1
         self.map_canvas = None
+        self.map_zoom = 1.0
+        self.map_center = None
+        self.map_mode = None
+        self.map_sector_points = []
+        self.map_zoom_label = None
+        self._map_drag_start = None
+        self._map_drag_last = None
+        self._map_dragged = False
+        self._map_redraw_job = None
         self._build_topbar()
         self._build_content()
         self.refresh_all(preserve_scroll=False)

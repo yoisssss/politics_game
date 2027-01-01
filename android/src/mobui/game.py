@@ -240,6 +240,11 @@ class GameScreen(FloatLayout):
         self.selected_war_id = None
         self.map_selected_country = None
         self.selected_sector = 1
+        self.map_zoom = 1.0
+        self.map_center = None
+        self.map_mode = None
+        self._map_view = None
+        self._map_zoom_label = None
         self._eco_tax = None
         self._eco_spend = None
         self._wide = window_is_wide()
